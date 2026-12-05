@@ -124,9 +124,6 @@ Difficulty weights are 1 (Easy), 1.3 (Medium) and 1.6 (Hard). More hours, a clos
 
 To restore a backup, press **Import** and pick the file.
 
-> [!IMPORTANT]
-> These files are personal. The included `.gitignore` keeps them out of Git. If you upload files through the GitHub website instead, `.gitignore` does not protect you, so leave them out yourself.
-
 **Private by design.** The script only listens on `127.0.0.1`, so other devices cannot reach it. It refuses requests coming from other websites, and the page is blocked from contacting anything but the script. No analytics, no tracking.
 
 ## Options
