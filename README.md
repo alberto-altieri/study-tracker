@@ -66,16 +66,18 @@ Also:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/planner.png" alt="Planner tab"><br><sub><b>Planner</b>: what to study next</sub></td>
     <td width="50%"><img src="docs/screenshots/subjects.png" alt="Subjects tab"><br><sub><b>Subjects</b>: progress toward each exam</sub></td>
+    <td width="50%"><img src="docs/screenshots/statistics1.png" alt="Statistics tab"><br><sub><b>Statistics</b>: first part</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/statistics.png" alt="Statistics tab"><br><sub><b>Statistics</b>: where the time went</sub></td>
+    <td width="50%"><img src="docs/screenshots/statistics2.png" alt="Statistics tab"><br><sub><b>Statistics</b>: second part</sub></td>
     <td width="50%"><img src="docs/screenshots/dark.png" alt="Dark mode"><br><sub><b>Dark mode</b>: for late nights</sub></td>
   </tr>
 </table>
 
 ## How the Planner thinks
+
+<img src="docs/screenshots/planner.png" alt="Planner tab">
 
 No black box. For every subject with planned hours and an exam date:
 
