@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Study Log">
+  <rect width="128" height="128" rx="28" fill="#0f243a"/>
+  <rect x="56" y="14" width="16" height="12" rx="3" fill="#fbf4e8"/>
+  <rect x="61" y="24" width="6" height="10" fill="#fbf4e8"/>
+  <rect x="91" y="31" width="12" height="9" rx="2" fill="#fbf4e8" transform="rotate(42 97 35.5)"/>
+  <circle cx="64" cy="72" r="42" fill="#fefaf1" stroke="#fbf4e8" stroke-width="4"/>
+  <path d="M64 36v8M64 100v8M28 72h8M92 72h8" stroke="#0f243a" stroke-width="4" stroke-linecap="round"/>
+  <path d="M46 40.8l2.5 4.3M32.8 54l4.3 2.5M32.8 90l4.3-2.5M46 103.2l2.5-4.3M82 103.2l-2.5-4.3M95.2 90l-4.3-2.5M95.2 54l-4.3 2.5M82 40.8l-2.5 4.3" stroke="#495766" stroke-width="2" stroke-linecap="round"/>
+  <path d="M57 79L83 54" stroke="#b32228" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="64" cy="72" r="5" fill="#0f243a"/>
+</svg>
