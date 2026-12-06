@@ -5,7 +5,7 @@
 # study-tracker
 
 **A study chronometer and exam planner that runs on your own computer.**<br>
-One Python file. Nothing to install. No account, no cloud, no website that is down.
+just a single python file that runs fully locally
 
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-2a583c)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-0f243a)
