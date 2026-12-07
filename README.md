@@ -6,12 +6,13 @@
 
 **A study chronometer and exam planner that runs on your own computer.**<br>
 just a single python file that runs fully locally
+There are two different looks avaliable, the **Minimal** tracker and the **Vista** chronometer
 
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-2a583c)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-0f243a)
 ![License: MIT](https://img.shields.io/badge/license-MIT-b32228)
 
-[Quick start](#quick-start) | [Features](#features) | [How the Planner thinks](#how-the-planner-thinks) | [Your data](#your-data) | [Help](#help)
+[Quick start](#quick-start) | [Features](#features) | [Two looks](#two-looks) | [How the Planner thinks](#how-the-planner-thinks) | [Your data](#your-data) | [Help](#help)
 
 <br>
 
@@ -74,6 +75,62 @@ Also:
     <td width="50%"><img src="docs/screenshots/dark.png" alt="Dark mode"><br><sub><b>Dark mode</b>: for late nights</sub></td>
   </tr>
 </table>
+
+## Two looks
+
+The tracker comes in two editions. They have the same tabs, the same planner, the same statistics and the same data. Only the look differs.
+
+| | **Minimal** (`study_tracker.py`) | **Vista** (`study_tracker_vista.py`) |
+| --- | --- | --- |
+| Feel | Flat, quiet and calm | Glossy glass and chrome, with a wink at the web of the late 1990s |
+| Chronometer | A large digital timer beside a small dial | A real-looking metal stopwatch with hour and minute sub-dials, beside a seven-segment LCD display |
+| Colours | Light and dark | Day and Night. At night the LCD lights up teal. |
+| Everything else | Identical | Identical |
+
+<div align="center">
+
+<img src="docs/screenshots/vista-chronometer.jpg" width="900" alt="The Vista edition: a metal stopwatch and a seven-segment LCD display">
+
+</div>
+
+### Use the Vista edition
+
+Take `study_tracker_vista.py` from this project and run it the way you run the Minimal one:
+
+| System | Command |
+| --- | --- |
+| Windows | `py study_tracker_vista.py` |
+| macOS / Linux | `python3 study_tracker_vista.py` |
+
+A few things to know:
+
+- **Same data.** Each script keeps `study_data.json` and its backups next to itself. Keep both scripts in one folder and you can switch looks whenever you like. Your subjects, sessions and Day or Night choice come along.
+- **One at a time.** Do not run both editions on the same data. The second one refuses to start and tells you which edition is already running. To run both together, give one of them its own file with `--data`.
+- **Same options.** `--port`, `--data` and `--no-browser` work as before.
+- **Fonts.** The Vista look is built around Segoe UI, which comes with Windows. Elsewhere it uses the closest sans-serif font on your computer (Open Sans, Tahoma, Verdana or DejaVu Sans). The headings use Georgia or a similar serif font.
+- **Still offline.** The glass, the chrome and the icons are all drawn by code inside the script. Nothing is downloaded.
+
+### What is in it
+
+- **A stopwatch that works like one.** Click the crown on top to start or pause. Click the pusher beside it to stop and save. The red sweep hand makes a full turn every minute, and the small dials count minutes and hours.
+- **An LCD display.** Seven-segment digits for hours, minutes and seconds. The colons blink while a session runs, and the screen shows `READY`, `RUN` or `PAUSE` and the subject.
+- **Day and Night.** Pick one with the buttons in the toolbar at the top. At night the page turns dark and the display is backlit.
+- **A few nods to the old web.** A hit counter with your total hours, a scrolling status line with today's total, your streak and your next exam, a `NEW!` burst on today's sessions, and a "best viewed at 1024 x 768" note.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/vista-planner.jpg" alt="Planner tab, Vista edition"><br><sub><b>Planner</b>: glossy meters and pace badges</sub></td>
+    <td width="50%"><img src="docs/screenshots/vista-subjects.jpg" alt="Subjects tab, Vista edition"><br><sub><b>Subjects</b>: a card for each exam</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/vista-statistics.jpg" alt="Statistics tab, Vista edition"><br><sub><b>Statistics</b>: charts and the study calendar</sub></td>
+    <td width="50%"><img src="docs/screenshots/vista-night.jpg" alt="Night scheme, Vista edition"><br><sub><b>Night</b>: a backlit display</sub></td>
+  </tr>
+</table>
+
+> [!NOTE]
+> The Vista look is inspired by Windows Vista's Aero glass and the early web. It uses no Microsoft artwork, fonts or icons, and it is not affiliated with or endorsed by Microsoft.
+
 
 ## How the Planner thinks
 
@@ -172,19 +229,36 @@ Study Log never downloads anything, so it uses the fonts already on your compute
 
 ## Make it yours
 
-Everything is in `study_tracker.py`: the Python code that saves and serves, and the page's styles and script inside the `PAGE` string. Some easy tweaks:
+Each edition is a single script: the Python code that saves and serves, and the page's styles and script inside the `PAGE` string. Some easy tweaks:
+
+**Minimal** (`study_tracker.py`)
 
 | Change | Look for |
 | --- | --- |
 | Colours | `:root{` (light) and `:root[data-theme=dark]{` (dark) |
 | Digital clock weight and size | `.readout{` |
 | Stopwatch line thickness | `stroke-width` in the `.dial` rules |
+
+**Vista** (`study_tracker_vista.py`)
+
+| Change | Look for |
+| --- | --- |
+| Colours | `:root{color-scheme:light` (Day) and `:root[data-theme=dark]{` (Night) |
+| LCD colours | the `--lcd-` variables in those two blocks |
+| LCD digit thickness and spacing | `T` and `ADV` at the top of `function buildLcd` |
+| Stopwatch face and metal | the `--d` and `--m` variables, and `function buildDial` for the shapes |
+| Scrolling status line | `function tickerText` |
+
+**Both**
+
+| Change | Look for |
+| --- | --- |
 | Pace limits | `function pace` |
 | Language of month and day names | `const LOCALE` |
 
-Restart the script and reload the page to see your changes.
+Restart the script and reload the page to see your changes. A change made in one edition does not appear in the other.
 
-## Under the hood
+## The inside machinery
 
 ```mermaid
 flowchart LR
