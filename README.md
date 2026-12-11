@@ -6,7 +6,7 @@
 
 **A study chronometer and exam planner that runs on your own computer.**<br>
 just a single python file that runs fully locally
-There are two different looks avaliable, the **Minimal** tracker and the **Vista** chronometer
+There are two different looks avaliable, the **Minimal** tracker, the **Vista** chronometer or even the two **Console** versions
 
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-2a583c)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-0f243a)
@@ -160,10 +160,35 @@ A few things to know:
 - **One at a time.** Do not run the Console edition and a web edition on the same data together. The Console edition refuses to start if it finds a web edition running, and tells you which one. A web edition cannot see the Console edition, so close the Console window before you start a web one. To run them together, give one of them its own file with `--data`.
 - **Quitting does not stop the clock.** Press <kbd>Q</kbd> while a session runs and the chronometer keeps counting. Start Study Log again, in any edition, and the session is still there.
 - **Still offline.** Nothing is downloaded or sent anywhere.
+
+### The Console edition in C
+
+`study_tracker_console.c` is the same Console edition rewritten in C: the same screens, keys, options and data file, in one source file with no libraries. It starts in a few milliseconds, uses about 2 MB of memory and almost no CPU. The clock is redrawn the moment each second changes, so it never skips one.
+
+Build it once with any C compiler:
+
+| System | Command |
+| --- | --- |
+| Windows (MinGW-w64 / MSYS2) | `gcc -O2 -s study_tracker_console.c -o study_tracker_console.exe` |
+| Windows (Visual Studio prompt) | `cl /O2 /utf-8 study_tracker_console.c` |
+| macOS | `clang -O2 study_tracker_console.c -o study_tracker_console` |
+| Linux | `cc -O2 -s study_tracker_console.c -o study_tracker_console` |
+
+Then run `study_tracker_console` (or `study_tracker_console.exe`) from a terminal, with the same options as the Python script. Put the program next to `study_data.json` (it keeps its data next to itself), or point it at the file with `--data`. For the smallest program, build with `-Os` instead of `-O2` (about 130 KB).
+
+The automatic tests build it on Linux, macOS and Windows and keep the programs as downloads. The Windows and macOS builds have not yet been checked on a real machine, so if your compiler complains, please open an issue with its messages.
+
+| | Python | C |
+| --- | --- | --- |
+| First screen after start | ~130 ms | ~3 ms |
+| Memory | ~40 MB | ~2.3 MB |
+| A new second shows up | within ~100 ms | within ~3 ms |
+| CPU while the clock runs | ~0.8 % | ~0 % |
+
 ### What is in the Console edition
 
 - **Big digits that fit your window.** Hours, minutes and seconds are drawn as seven-segment digits made of block characters, in the colour of the subject you are studying. With true colour or 256 colours the unlit segments stay faintly visible, like on a real display. The digits are as big as the window allows.
-- **A thin frame and a stopwatch that ticks.** The case around the display is a single thin line: green while a session runs, amber while it is paused, grey when it is ready. In a window at least 96 columns wide, a column beside it shows a small square stopwatch above your totals for today and this week. Its hand is a thin staircase of line characters. It takes one step a second, once around the dial every minute, in step with the seconds on the digits. It stays where it is while the session is paused and rests at twelve when there is no session. The frame itself never moves.
+- **A thin frame and a stopwatch that turns once an hour.** The case around the display is a single thin line: green while a session runs, amber while it is paused, grey when it is ready. In a window at least 96 columns wide, a column beside it shows a small square stopwatch above your totals for today and this week. Its hand is a thin staircase of line characters that goes once around the dial every hour: twelve at the start, three after a quarter of an hour, six after half an hour, nine after three quarters. It stays where it is while the session is paused and rests at twelve when there is no session. The frame itself never moves.
 - **The same tabs.** Chronometer, Planner, Statistics, Sessions and Subjects, with the same numbers, filters and pace badges as the other editions. The charts, the meters and the 12-month study calendar are drawn with blocks.
 - **Dialogs.** Adding or editing a subject or a session opens a dialog over a dimmed page. <kbd>Tab</kbd> moves between the fields, <kbd>Enter</kbd> goes on (and saves at the last one), <kbd>Ctrl</kbd>+<kbd>S</kbd> saves at once and <kbd>Esc</kbd> cancels.
 
@@ -195,9 +220,7 @@ A few things to know:
 
 ## How the Planner thinks
 
-<img src="docs/screenshots/planner.png" alt="Planner tab">
-
-No black box. For every subject with planned hours and an exam date:
+No black box, and the same in all three editions. For every subject with planned hours and an exam date:
 
 ```text
 days left  = days from today to the exam   (today counts, exam day does not)
@@ -238,11 +261,14 @@ Difficulty weights are 1 (Easy), 1.3 (Medium) and 1.6 (Hard). More hours, a clos
 | --- | --- |
 | Subjects, sessions, settings | `study_data.json`, next to the script |
 | Automatic backups | `study_backups/`, one per day of use, the last 14 are kept |
-| Manual backups | **Export** in the sidebar |
+| Manual backups | **Export** in the sidebar. In the Console edition, press <kbd>B</kbd> and it suggests a file called `study-log-<date>.json` next to the script. |
 
-To restore a backup, press **Import** and pick the file.
+To restore a backup, press **Import** and pick the file. In the Console edition, press <kbd>I</kbd> and type where the file is.
 
-**Private by design.** The script only listens on `127.0.0.1`, so other devices cannot reach it. It refuses requests coming from other websites, and the page is blocked from contacting anything but the script. No analytics, no tracking.
+> [!IMPORTANT]
+> These files are personal. The included `.gitignore` keeps them out of Git. If you upload files through the GitHub website instead, `.gitignore` does not protect you, so leave them out yourself.
+
+**Private by design.** The web editions only listen on `127.0.0.1`, so other devices cannot reach them. They refuse requests coming from other websites, and the page is blocked from contacting anything but the script. The Console edition opens no network port at all. At start-up it only asks `127.0.0.1` whether a web edition is already running. No analytics, no tracking.
 
 ## Options
 
@@ -255,6 +281,21 @@ python3 study_tracker.py [--port 8765] [--data PATH] [--no-browser]
 | `--port` | Use another port. If it is busy, the next nine are tried. |
 | `--data` | Keep the data somewhere else, for example in a synced folder. Do not run two computers on it at once. |
 | `--no-browser` | Start without opening the browser. |
+
+`study_tracker_vista.py` takes the same options.
+
+The Console edition has no server and no browser, so it takes these instead:
+
+```text
+python3 study_tracker_console.py [--data PATH] [--colors {auto,24,256,16,0}] [--no-color] [--ascii]
+```
+
+| Option | Effect |
+| --- | --- |
+| `--data` | Keep the data somewhere else, as above. |
+| `--colors` | How many colours your terminal can show: `24` (true colour), `256`, `16`, or `0` for none. The default, `auto`, finds out by itself. |
+| `--no-color` | No colours at all. Only bold, underline and reverse video are used. Setting the `NO_COLOR` environment variable does the same. |
+| `--ascii` | Draw with plain ASCII characters only. It switches on by itself when your terminal cannot show lines and blocks. |
 
 ## Help
 
@@ -271,9 +312,17 @@ Close the window running the old copy (or press <code>Ctrl+C</code> in it), then
 </details>
 
 <details>
+<summary><b>"The Minimal (or Vista) edition of Study Log is already running on this data"</b></summary>
+
+The editions share one data file, so only one of them can use it at a time. Close the window of the one that is running (or press <code>Ctrl+C</code> in it), then start the other. To run both at once, start one of them with <code>--data</code> pointing to a different file.
+
+The Console edition shows this message when it finds a web edition running. A web edition cannot see the Console edition, so close the Console window (press <code>Q</code>) before you start a web one.
+</details>
+
+<details>
 <summary><b>How do I update?</b></summary>
 
-Close the running copy, replace <code>study_tracker.py</code> and start it again. Your data file stays where it is.
+Close the running copy, replace <code>study_tracker.py</code> (and <code>study_tracker_vista.py</code> or <code>study_tracker_console.py</code>, if you use them) and start it again. Your data file stays where it is. If you use more than one edition, update them all together.
 </details>
 
 <details>
@@ -285,7 +334,25 @@ No. It only accepts connections from the computer it runs on.
 <details>
 <summary><b>Why do the fonts look different from the screenshots?</b></summary>
 
-Study Log never downloads anything, so it uses the fonts already on your computer.
+Study Log never downloads anything, so it uses the fonts already on your computer. The Vista screenshots were taken on Linux, where Segoe UI is not installed, so they show a stand-in font. On Windows the Vista edition uses Segoe UI. The Console screenshots are the program's own screen drawn in DejaVu Sans Mono. In a real terminal you get your terminal's font.
+</details>
+
+<details>
+<summary><b>The Console edition says "Study Log needs a larger window"</b></summary>
+
+Make the terminal window at least 80 columns wide and 24 rows tall. The screen redraws by itself as soon as the window is big enough.
+</details>
+
+<details>
+<summary><b>Lines and blocks show up as question marks or gaps</b></summary>
+
+Your terminal font probably lacks line and block characters, or the terminal is not set to UTF-8. Use a font such as Consolas, Cascadia Mono, Menlo or DejaVu Sans Mono. If that does not help, start with <code>--ascii</code> and everything is drawn with plain characters.
+</details>
+
+<details>
+<summary><b>The colours look wrong, or everything is grey</b></summary>
+
+Study Log asks your terminal how many colours it can show, and some terminals answer wrongly. Try <code>--colors 256</code>, or <code>--colors 16</code> for the oldest ones. With <code>--no-color</code> it uses no colours at all and shows the state with bold, underline and reverse video instead.
 </details>
 
 ## Make it yours
@@ -324,7 +391,7 @@ Each edition is a single script. In the web editions it holds the Python code th
 | Colours | `THEME = Theme(`. The 16-colour version is made from it in `_sixteen`. |
 | Digit thickness | `DIGIT_WEIGHT`. It is 11 by default. 8 is lighter, 14 is bolder. |
 | Digit width and spacing | `digit_width` and `digit_gap` |
-| The frame and the stopwatch | `draw_case` and `draw_stopwatch`. The shape and length of the hand are in `hand_cells`. |
+| The frame and the stopwatch | `draw_case` and `draw_stopwatch`. The shape and length of the hand, and how long it takes to go round, are in `hand_cells`. |
 | Pace limits | `def pace_of` |
 | Names of months and days | `MONTHS` and `WEEKDAYS` |
 | When Stop asks how long you really studied | `LONG_SESSION` |
@@ -340,16 +407,26 @@ flowchart LR
     S --> K[("study_backups/")]
     T["Your terminal<br>study_tracker_console.py<br>Python standard library"] <--> D
     T --> K
+    C["Your terminal<br>study_tracker_console.c<br>C standard library"] <--> D
+    C --> K
 ```
 
 
-There is no `requirements.txt` because there is nothing to install. The page is plain HTML, CSS, JavaScript and SVG, with no frameworks.
+There is no `requirements.txt` because there is nothing to install. The web page is plain HTML, CSS, JavaScript and SVG, with no frameworks. The Console edition is in Python, and also in plain C99 with no libraries.
 
 ```text
 study-log/
-├── study_tracker.py          the whole app
-├── tests/                    server tests
+├── study_tracker.py          the whole app, Minimal edition
+├── study_tracker_vista.py    the whole app, Vista edition
+├── study_tracker_console.py  the whole app, Console edition
+├── study_tracker_console.c   the same Console edition in C
+├── tests/                    tests for all three editions
 ├── docs/                     logo and screenshots
 └── .github/workflows/        runs the tests on every push
 ```
 
+The two web scripts have the same server code, and a test keeps it that way. Only the page inside `PAGE` (and a one-word `DESIGN` tag) differs.
+
+The Console script has no server and no page. It builds each screen as a grid of coloured characters and sends the terminal only the rows that changed, using standard ANSI escape codes, with no curses and no libraries. It reads and writes the same data file and plans with the same rules.
+
+The C file does the same in one source: a JSON reader and writer that keeps unknown keys and numbers exactly as they were, atomic saves with daily backups, a character grid sent to the terminal as a difference from the last frame, and a loop that sleeps until the next moment the screen changes (the next second of the chronometer, the next minute of the clock, or a key). It uses the POSIX terminal on Linux and macOS and the console API on Windows.

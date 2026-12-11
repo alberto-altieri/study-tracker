@@ -30,7 +30,7 @@ import time
 import unicodedata
 import urllib.request
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
 
 SCRIPT_NAME = Path(__file__).name
@@ -55,12 +55,18 @@ WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 # ---------------------------------------------------------------------------------------------------------
 
 def half_up(x):
-    """Round like JavaScript's Math.round (halves go up), not like Python's round."""
-    return int(math.floor(x + 0.5))
+    """Round like JavaScript's Math.round (halves go up), not like Python's round. A number too big for a whole
+    number (only a data file edited by hand can hold one) is cut to a huge one instead of stopping the program."""
+    if x != x:
+        return 0
+    return int(math.floor(max(-1e18, min(1e18, x)) + 0.5))
+
+
+EVERY_DIGIT = Context(prec=400)  # room for the digits of any float, so a goal of 1e30 hours is only a long number
 
 
 def to_fixed(x, digits):
-    return str(Decimal(x).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
+    return str(Decimal(x).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP, context=EVERY_DIGIT))
 
 
 def plural(n, word):
@@ -849,12 +855,20 @@ class Screen:
     def forget(self):
         self.shown = None
 
+    @staticmethod
+    def plain(ch):
+        """One cell in ASCII, taking the same number of columns as before (so nothing after it moves)."""
+        base = ch[0].translate(ASCII_FALLBACK)
+        return base if base.isascii() else "?" * char_width(ch[0])
+
     def run(self, row, a, b):
         out, last = [], None
         for x in range(a, b + 1):
             ch, fg, bg, attrs = row[x]
             if ch == "":
                 continue
+            if self.ascii_only:
+                ch = self.plain(ch)
             if (fg, bg, attrs) != last:
                 last = (fg, bg, attrs)
                 out.append(self.colours.sgr(fg, bg, attrs))
@@ -885,8 +899,6 @@ class Screen:
         if not out:
             return ""
         text = "".join(out) + "\x1b[0m"
-        if self.ascii_only:
-            text = text.translate(ASCII_FALLBACK).encode("ascii", "replace").decode("ascii")
         return text
 
 
@@ -1240,7 +1252,7 @@ def draw_clock(canvas, x, y, text, size, fg, ghost=None, bg=None):
 
 
 # ---------------------------------------------------------------------------------------------------------
-# a stopwatch drawn with single thin lines (its outline shows the state, its hand counts the seconds)
+# a stopwatch drawn with single thin lines (its outline shows the state, its hand goes once round in an hour)
 # ---------------------------------------------------------------------------------------------------------
 
 def stopwatch_width(rows):
@@ -1254,14 +1266,16 @@ JOIN = {frozenset("LR"): "\u2500", frozenset("UD"): "\u2502", frozenset("LU"): "
 OPPOSITE = {"L": "R", "R": "L", "U": "D", "D": "U"}
 
 
-def hand_cells(rows, second):
-    """The seconds hand as [(across, down, character)], counted from the middle of the stopwatch. It is a thin
-    staircase of line characters that points to the second: 0 is 12, 15 is 3, 30 is 6 and 45 is 9, and 60 is
-    a full turn. A step walks along the grid, one cell sideways or one cell up or down, whichever keeps it
-    closest to the straight line. Where the hand points to 12, 3, 6 or 9 it is one straight line."""
+def hand_cells(rows, seconds):
+    """The hand as [(across, down, character)], counted from the middle of the stopwatch. It is a thin staircase of
+    line characters that points to the time on the chronometer, and it takes an hour to go once round: 0:00 is 12,
+    0:15 is 3, 0:30 is 6 and 0:45 is 9. A step walks along the grid, one cell sideways or one cell up or down,
+    whichever keeps it closest to the straight line. Where the hand points to 12, 3, 6 or 9 it is one straight line."""
     reach = min((stopwatch_width(rows) - 2) / 2.0, rows - 2.0) - 2.5  # in pixels: a column is 1 wide, a row is 2 tall
-    angle = math.radians(int(second) % 60 * 6)
-    across, down = reach * math.sin(angle), -reach * math.cos(angle) / 2.0  # in columns and in rows
+    angle = math.radians(int(seconds) % 3600 * 0.1)
+    # rounded to a billionth, so that the shape does not depend on the last digit of the sine of this computer
+    across = math.floor(reach * math.sin(angle) * 1e9 + 0.5) / 1e9  # in columns
+    down = math.floor(-reach * math.cos(angle) / 2.0 * 1e9 + 0.5) / 1e9  # in rows
     ax, ay = abs(across), abs(down)
     sideways, vertical, moves = 0, 0, []
     for _ in range(int(ax + 0.5) + int(ay + 0.5)):
@@ -1280,10 +1294,10 @@ def hand_cells(rows, second):
     return cells
 
 
-def draw_stopwatch(canvas, x, y, rows, outline, hand, second=0):
-    """A square stopwatch: a thin frame, a mark in the middle of each side, one hand that points to the second
-    (it rests at 12 when the second is 0) and a dot in the centre. rows is odd (so that there is a middle row).
-    Returns (columns, rows) it took."""
+def draw_stopwatch(canvas, x, y, rows, outline, hand, seconds=0):
+    """A square stopwatch: a thin frame, a mark in the middle of each side, one hand that points to the time on the
+    chronometer (it goes once round in an hour and rests at 12 when the time is 0) and a dot in the centre. rows is
+    odd (so that there is a middle row). Returns (columns, rows) it took."""
     rows -= 1 - rows % 2
     width = stopwatch_width(rows)
     mid_x, mid_y = width // 2, rows // 2
@@ -1295,7 +1309,7 @@ def draw_stopwatch(canvas, x, y, rows, outline, hand, second=0):
     canvas.put(x + mid_x, y + rows - 1, "\u2534", outline)
     canvas.put(x, y + mid_y, "\u251c", outline)
     canvas.put(x + width - 1, y + mid_y, "\u2524", outline)
-    for dx, dy, ch in hand_cells(rows, second):
+    for dx, dy, ch in hand_cells(rows, seconds):
         canvas.put(x + mid_x + dx, y + mid_y + dy, ch, hand)
     canvas.put(x + mid_x, y + mid_y, "\u25cf", hand)
     return width, rows
@@ -1559,15 +1573,15 @@ def dial_size(w, h):
 
 
 def draw_side(app, cv, x, y, w, h):
-    """A thin stopwatch (its outline shows the state and its hand counts the seconds of the chronometer), then
-    today and this week."""
+    """A thin stopwatch (its outline shows the state and its hand goes once round for every hour on the chronometer),
+    then today and this week."""
     th = app.theme
     dial = dial_size(w, h)
     if dial:
         state = timer_state(app.data["timer"])
         outline = lamp_colour(state, th) if state != "ready" else th.line
         _, used = draw_stopwatch(cv, x + (w - stopwatch_width(dial)) // 2, y, dial, outline, th.text,
-                                 int(app.elapsed()) % 60)
+                                 int(app.elapsed()))
         y, h = y + used + 1, h - used - 1
     summary = app.summary()
     rows = summary["split"]
@@ -2770,7 +2784,7 @@ class App:
             self.flash("Exported to %s" % path, 8)
 
         def save(v):
-            path = Path(v["path"].strip().strip("\"'")).expanduser()
+            path = typed_path(v["path"])
             if not v["path"].strip():
                 return "Type where to save the file."
             if path.is_dir():
@@ -2796,7 +2810,7 @@ class App:
                 self.notice("Not imported", str(error))
 
         def save(v):
-            path = Path(v["path"].strip().strip("\"'")).expanduser()
+            path = typed_path(v["path"])
             try:
                 if path.stat().st_size > MAX_FILE:
                     return "That file is too large to be a Study Log backup."
@@ -3057,11 +3071,13 @@ class App:
 
     # -- the loop
     def signature(self):
-        """What the screen shows that changes by itself as time passes."""
+        """What the screen shows that changes by itself as time passes. The seconds on the chronometer change when
+        the chronometer says so, which is not at the turn of a clock second: the screen must follow that moment, or
+        it would show one second late, then early, and now and then skip one."""
         now = self.now()
         timer = self.data["timer"]
         text, until = self.message
-        return (int(now) if timer else int(now // 60), self.today(), bool(text) and now < until)
+        return (int(self.elapsed()) if timer else 0, int(now // 60), self.today(), bool(text) and now < until)
 
     def window_title(self):
         timer = self.data["timer"]
@@ -3112,6 +3128,15 @@ class App:
                 dirty = True
                 if self.quit:
                     break
+
+
+def typed_path(text):
+    """The path somebody typed into a form: quotes around it are taken off and ~ stands for the home folder."""
+    path = Path(text.strip().strip("\"'"))
+    try:
+        return path.expanduser()
+    except RuntimeError:  # "~somebody" when nobody of that name exists: keep it as it was typed
+        return path
 
 
 def encodable(text="\u2588\u2500\u25cf"):
