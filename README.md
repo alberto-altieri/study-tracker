@@ -160,11 +160,10 @@ A few things to know:
 - **One at a time.** Do not run the Console edition and a web edition on the same data together. The Console edition refuses to start if it finds a web edition running, and tells you which one. A web edition cannot see the Console edition, so close the Console window before you start a web one. To run them together, give one of them its own file with `--data`.
 - **Quitting does not stop the clock.** Press <kbd>Q</kbd> while a session runs and the chronometer keeps counting. Start Study Log again, in any edition, and the session is still there.
 - **Still offline.** Nothing is downloaded or sent anywhere.
-
 ### What is in the Console edition
 
 - **Big digits that fit your window.** Hours, minutes and seconds are drawn as seven-segment digits made of block characters, in the colour of the subject you are studying. With true colour or 256 colours the unlit segments stay faintly visible, like on a real display. The digits are as big as the window allows.
-- **A thin, still frame.** The case around the display is a single thin line: green while a session runs, amber while it is paused, grey when it is ready. In a window at least 96 columns wide, a column beside it shows a small square stopwatch with its hand resting at twelve, above your totals for today and this week. The frame and the stopwatch never move. Only the digits count.
+- **A thin frame and a stopwatch that ticks.** The case around the display is a single thin line: green while a session runs, amber while it is paused, grey when it is ready. In a window at least 96 columns wide, a column beside it shows a small square stopwatch above your totals for today and this week. Its hand is a thin staircase of line characters. It takes one step a second, once around the dial every minute, in step with the seconds on the digits. It stays where it is while the session is paused and rests at twelve when there is no session. The frame itself never moves.
 - **The same tabs.** Chronometer, Planner, Statistics, Sessions and Subjects, with the same numbers, filters and pace badges as the other editions. The charts, the meters and the 12-month study calendar are drawn with blocks.
 - **Dialogs.** Adding or editing a subject or a session opens a dialog over a dimmed page. <kbd>Tab</kbd> moves between the fields, <kbd>Enter</kbd> goes on (and saves at the last one), <kbd>Ctrl</kbd>+<kbd>S</kbd> saves at once and <kbd>Esc</kbd> cancels.
 
@@ -325,7 +324,7 @@ Each edition is a single script. In the web editions it holds the Python code th
 | Colours | `THEME = Theme(`. The 16-colour version is made from it in `_sixteen`. |
 | Digit thickness | `DIGIT_WEIGHT`. It is 11 by default. 8 is lighter, 14 is bolder. |
 | Digit width and spacing | `digit_width` and `digit_gap` |
-| The frame and the stopwatch | `draw_case` and `draw_stopwatch` |
+| The frame and the stopwatch | `draw_case` and `draw_stopwatch`. The shape and length of the hand are in `hand_cells`. |
 | Pace limits | `def pace_of` |
 | Names of months and days | `MONTHS` and `WEEKDAYS` |
 | When Stop asks how long you really studied | `LONG_SESSION` |

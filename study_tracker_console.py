@@ -1240,7 +1240,7 @@ def draw_clock(canvas, x, y, text, size, fg, ghost=None, bg=None):
 
 
 # ---------------------------------------------------------------------------------------------------------
-# a stopwatch drawn with single thin lines (it does not move: its outline shows the state)
+# a stopwatch drawn with single thin lines (its outline shows the state, its hand counts the seconds)
 # ---------------------------------------------------------------------------------------------------------
 
 def stopwatch_width(rows):
@@ -1248,9 +1248,42 @@ def stopwatch_width(rows):
     return 2 * rows - 1
 
 
-def draw_stopwatch(canvas, x, y, rows, outline, hand):
-    """A square stopwatch: a thin frame, a mark in the middle of each side, one hand resting at 12 and a dot
-    in the centre. rows is odd (so that there is a middle row). Returns (columns, rows) it took."""
+# the thin line character that joins a cell to two of its neighbours (Left, Right, Up, Down)
+JOIN = {frozenset("LR"): "\u2500", frozenset("UD"): "\u2502", frozenset("LU"): "\u2518",
+        frozenset("LD"): "\u2510", frozenset("RU"): "\u2514", frozenset("RD"): "\u250c"}
+OPPOSITE = {"L": "R", "R": "L", "U": "D", "D": "U"}
+
+
+def hand_cells(rows, second):
+    """The seconds hand as [(across, down, character)], counted from the middle of the stopwatch. It is a thin
+    staircase of line characters that points to the second: 0 is 12, 15 is 3, 30 is 6 and 45 is 9, and 60 is
+    a full turn. A step walks along the grid, one cell sideways or one cell up or down, whichever keeps it
+    closest to the straight line. Where the hand points to 12, 3, 6 or 9 it is one straight line."""
+    reach = min((stopwatch_width(rows) - 2) / 2.0, rows - 2.0) - 2.5  # in pixels: a column is 1 wide, a row is 2 tall
+    angle = math.radians(int(second) % 60 * 6)
+    across, down = reach * math.sin(angle), -reach * math.cos(angle) / 2.0  # in columns and in rows
+    ax, ay = abs(across), abs(down)
+    sideways, vertical, moves = 0, 0, []
+    for _ in range(int(ax + 0.5) + int(ay + 0.5)):
+        if ay < 1e-9 or (ax > 1e-9 and (sideways + 0.5) / ax < (vertical + 0.5) / ay):
+            sideways += 1
+            moves.append("R" if across > 0 else "L")
+        else:
+            vertical += 1
+            moves.append("D" if down > 0 else "U")
+    cells, dx, dy = [], 0, 0
+    for i, move in enumerate(moves):
+        dx += (move == "R") - (move == "L")
+        dy += (move == "D") - (move == "U")
+        ahead = moves[i + 1] if i + 1 < len(moves) else move
+        cells.append((dx, dy, JOIN[frozenset((OPPOSITE[move], ahead))]))
+    return cells
+
+
+def draw_stopwatch(canvas, x, y, rows, outline, hand, second=0):
+    """A square stopwatch: a thin frame, a mark in the middle of each side, one hand that points to the second
+    (it rests at 12 when the second is 0) and a dot in the centre. rows is odd (so that there is a middle row).
+    Returns (columns, rows) it took."""
     rows -= 1 - rows % 2
     width = stopwatch_width(rows)
     mid_x, mid_y = width // 2, rows // 2
@@ -1262,8 +1295,8 @@ def draw_stopwatch(canvas, x, y, rows, outline, hand):
     canvas.put(x + mid_x, y + rows - 1, "\u2534", outline)
     canvas.put(x, y + mid_y, "\u251c", outline)
     canvas.put(x + width - 1, y + mid_y, "\u2524", outline)
-    length = max(1, (mid_y - 1) * 3 // 4)
-    canvas.vline(x + mid_x, y + mid_y - length, length, "\u2502", hand)
+    for dx, dy, ch in hand_cells(rows, second):
+        canvas.put(x + mid_x + dx, y + mid_y + dy, ch, hand)
     canvas.put(x + mid_x, y + mid_y, "\u25cf", hand)
     return width, rows
 
@@ -1526,13 +1559,15 @@ def dial_size(w, h):
 
 
 def draw_side(app, cv, x, y, w, h):
-    """A thin stopwatch (it does not move: its outline shows the state), then today and this week."""
+    """A thin stopwatch (its outline shows the state and its hand counts the seconds of the chronometer), then
+    today and this week."""
     th = app.theme
     dial = dial_size(w, h)
     if dial:
         state = timer_state(app.data["timer"])
         outline = lamp_colour(state, th) if state != "ready" else th.line
-        _, used = draw_stopwatch(cv, x + (w - stopwatch_width(dial)) // 2, y, dial, outline, th.text)
+        _, used = draw_stopwatch(cv, x + (w - stopwatch_width(dial)) // 2, y, dial, outline, th.text,
+                                 int(app.elapsed()) % 60)
         y, h = y + used + 1, h - used - 1
     summary = app.summary()
     rows = summary["split"]
