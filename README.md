@@ -12,7 +12,7 @@ There are two different looks avaliable, the **Minimal** tracker and the **Vista
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-0f243a)
 ![License: MIT](https://img.shields.io/badge/license-MIT-b32228)
 
-[Quick start](#quick-start) | [Features](#features) | [Two looks](#two-looks) | [How the Planner thinks](#how-the-planner-thinks) | [Your data](#your-data) | [Help](#help)
+[Quick start](#quick-start) | [Features](#features) | [Three looks](#three-looks) | [How the Planner thinks](#how-the-planner-thinks) | [Your data](#your-data) | [Help](#help)
 
 <br>
 
@@ -63,7 +63,7 @@ Also:
 - **Light and dark mode.** It follows your computer until you choose one.
 - **Survives a closed tab.** A running session is saved, and keeps counting until you stop it.
 - **Catches forgotten timers.** Stop a session longer than 3 hours and it asks how long you really studied.
-- **Export and import** your data from the sidebar.
+- **Export and import** your data from the sidebar (the <kbd>B</kbd> and <kbd>I</kbd> keys in the Console edition).
 
 <table>
   <tr>
@@ -76,20 +76,22 @@ Also:
   </tr>
 </table>
 
-## Two looks
+## Three looks
 
-The tracker comes in two editions. They have the same tabs, the same planner, the same statistics and the same data. Only the look differs.
+Study Log comes in three editions. They have the same tabs, the same planner, the same statistics and the same data. Only the look differs.
 
-| | **Minimal** (`study_tracker.py`) | **Vista** (`study_tracker_vista.py`) |
-| --- | --- | --- |
-| Feel | Flat, quiet and calm | Glossy glass and chrome, with a wink at the web of the late 1990s |
-| Chronometer | A large digital timer beside a small dial | A real-looking metal stopwatch with hour and minute sub-dials, beside a seven-segment LCD display |
-| Colours | Light and dark | Day and Night. At night the LCD lights up teal. |
-| Everything else | Identical | Identical |
+| | **Minimal** (`study_tracker.py`) | **Vista** (`study_tracker_vista.py`) | **Console** (`study_tracker_console.py`) |
+| --- | --- | --- | --- |
+| Runs in | Your browser | Your browser | Your terminal. No browser, no server. |
+| Feel | Flat, quiet and calm | Glossy glass and chrome, with a wink at the web of the late 1990s | A black screen, thin lines and big block digits |
+| Chronometer | A large digital timer beside a small dial | A real-looking metal stopwatch with hour and minute sub-dials, beside a seven-segment LCD display | Big seven-segment digits made of blocks, with a thin square stopwatch beside them |
+| Colours | Light and dark | Day and Night. At night the LCD lights up teal. | Black only, in true colour, 256 or 16 colours, or none |
+| Everything else | Identical | Identical | Identical |
 
 <div align="center">
 
-<img src="docs/screenshots/vista-chronometer.jpg" width="900" alt="The Vista edition: a metal stopwatch and a seven-segment LCD display">
+<img src="docs/screenshots/vista-chronometer.jpg" width="900" alt="The Vista edition: a metal stopwatch and a seven-segment LCD display"><br>
+<sub>The Vista edition</sub>
 
 </div>
 
@@ -104,13 +106,13 @@ Take `study_tracker_vista.py` from this project and run it the way you run the M
 
 A few things to know:
 
-- **Same data.** Each script keeps `study_data.json` and its backups next to itself. Keep both scripts in one folder and you can switch looks whenever you like. Your subjects, sessions and Day or Night choice come along.
-- **One at a time.** Do not run both editions on the same data. The second one refuses to start and tells you which edition is already running. To run both together, give one of them its own file with `--data`.
+- **Same data.** Each script keeps `study_data.json` and its backups next to itself. Keep the scripts in one folder and you can switch looks whenever you like. Your subjects, sessions and Day or Night choice come along.
+- **One at a time.** Do not run two editions on the same data. The second one refuses to start and tells you which edition is already running. To run both together, give one of them its own file with `--data`.
 - **Same options.** `--port`, `--data` and `--no-browser` work as before.
 - **Fonts.** The Vista look is built around Segoe UI, which comes with Windows. Elsewhere it uses the closest sans-serif font on your computer (Open Sans, Tahoma, Verdana or DejaVu Sans). The headings use Georgia or a similar serif font.
 - **Still offline.** The glass, the chrome and the icons are all drawn by code inside the script. Nothing is downloaded.
 
-### What is in it
+### What is in the Vista edition
 
 - **A stopwatch that works like one.** Click the crown on top to start or pause. Click the pusher beside it to stop and save. The red sweep hand makes a full turn every minute, and the small dials count minutes and hours.
 - **An LCD display.** Seven-segment digits for hours, minutes and seconds. The colons blink while a session runs, and the screen shows `READY`, `RUN` or `PAUSE` and the subject.
@@ -131,6 +133,66 @@ A few things to know:
 > [!NOTE]
 > The Vista look is inspired by Windows Vista's Aero glass and the early web. It uses no Microsoft artwork, fonts or icons, and it is not affiliated with or endorsed by Microsoft.
 
+### Use the Console edition
+
+`study_tracker_console.py` runs inside your terminal. There is no browser, no web page and no server: it draws the whole screen with coloured characters, big digits included.
+
+| System | Command |
+| --- | --- |
+| Windows | `py study_tracker_console.py` |
+| macOS / Linux | `python3 study_tracker_console.py` |
+
+Run it from a terminal window and make the window big. The bar at the bottom of every screen shows the keys that work there. Press <kbd>Q</kbd> to leave.
+
+<div align="center">
+
+<img src="docs/screenshots/console-chronometer.png" width="900" alt="The Console edition: big seven-segment digits made of blocks, with a thin square stopwatch beside them"><br>
+<sub>The Console edition, in a window of 160 by 46 characters</sub>
+
+</div>
+
+A few things to know:
+
+- **Window size.** It needs at least 80 columns by 24 rows. In a bigger window the digits, the charts and the cards grow to fill it, and it follows the window as you resize it.
+- **Terminal and font.** Any current terminal works, such as Windows Terminal, the Windows console, PowerShell, macOS Terminal, iTerm2 or GNOME Terminal. The font needs line and block characters. Consolas, Cascadia Mono, Menlo and DejaVu Sans Mono have them.
+- **Colours.** It uses true colour where your terminal has it and falls back to 256 or 16 colours. The screen is always black, like the classic console, and there is no light mode.
+- **Same data.** It keeps `study_data.json` and its backups next to itself, like the other editions, so you can switch looks whenever you like. The light and dark (or Day and Night) choice of the web editions is left alone.
+- **One at a time.** Do not run the Console edition and a web edition on the same data together. The Console edition refuses to start if it finds a web edition running, and tells you which one. A web edition cannot see the Console edition, so close the Console window before you start a web one. To run them together, give one of them its own file with `--data`.
+- **Quitting does not stop the clock.** Press <kbd>Q</kbd> while a session runs and the chronometer keeps counting. Start Study Log again, in any edition, and the session is still there.
+- **Still offline.** Nothing is downloaded or sent anywhere.
+
+### What is in the Console edition
+
+- **Big digits that fit your window.** Hours, minutes and seconds are drawn as seven-segment digits made of block characters, in the colour of the subject you are studying. With true colour or 256 colours the unlit segments stay faintly visible, like on a real display. The digits are as big as the window allows.
+- **A thin, still frame.** The case around the display is a single thin line: green while a session runs, amber while it is paused, grey when it is ready. In a window at least 96 columns wide, a column beside it shows a small square stopwatch with its hand resting at twelve, above your totals for today and this week. The frame and the stopwatch never move. Only the digits count.
+- **The same tabs.** Chronometer, Planner, Statistics, Sessions and Subjects, with the same numbers, filters and pace badges as the other editions. The charts, the meters and the 12-month study calendar are drawn with blocks.
+- **Dialogs.** Adding or editing a subject or a session opens a dialog over a dimmed page. <kbd>Tab</kbd> moves between the fields, <kbd>Enter</kbd> goes on (and saves at the last one), <kbd>Ctrl</kbd>+<kbd>S</kbd> saves at once and <kbd>Esc</kbd> cancels.
+
+### Keys
+
+<kbd>?</kbd> shows this list inside the program.
+
+| Where | Keys |
+| --- | --- |
+| Everywhere | <kbd>1</kbd> to <kbd>5</kbd> or <kbd>Tab</kbd> change tab. <kbd>B</kbd> exports a backup file. <kbd>I</kbd> imports one. <kbd>?</kbd> help. <kbd>Q</kbd> quit. |
+| Chronometer | <kbd>Space</kbd> start, pause or resume. <kbd>S</kbd> stop and save. <kbd>D</kbd> discard. <kbd>←</kbd> <kbd>→</kbd> choose the subject. <kbd>N</kbd> new subject. |
+| Planner | <kbd>↑</kbd> <kbd>↓</kbd> choose. <kbd>Enter</kbd> start a session. <kbd>E</kbd> edit. <kbd>N</kbd> new subject. |
+| Statistics | <kbd>←</kbd> <kbd>→</kbd> change the period. <kbd>F</kbd> filter by subject. <kbd>↑</kbd> <kbd>↓</kbd> scroll. |
+| Sessions | <kbd>↑</kbd> <kbd>↓</kbd> choose. <kbd>Enter</kbd> or <kbd>E</kbd> edit. <kbd>Del</kbd>, <kbd>Backspace</kbd> or <kbd>X</kbd> delete. <kbd>A</kbd> log a past session. <kbd>F</kbd> filter by subject. <kbd>O</kbd> show older days. |
+| Subjects | Arrows choose. <kbd>Enter</kbd> start a session. <kbd>E</kbd> edit. <kbd>Del</kbd>, <kbd>Backspace</kbd> or <kbd>X</kbd> delete. <kbd>N</kbd> new subject. |
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-planner.png" alt="Planner tab, Console edition"><br><sub><b>Planner</b>: what to study next</sub></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-subjects.png" alt="Subjects tab, Console edition"><br><sub><b>Subjects</b>: a card for each exam</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-statistics.png" alt="Statistics tab, Console edition"><br><sub><b>Statistics</b>: charts and the study calendar</sub></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-sessions.png" alt="Sessions tab, Console edition"><br><sub><b>Sessions</b>: your full history</sub><br><br><img src="docs/screenshots/console-small.png" alt="The Chronometer in the smallest window, 80 columns by 24 rows"><br><sub><b>The smallest window</b>: 80 columns by 24 rows</sub></td>
+  </tr>
+</table>
+
+<sub>These pictures show the program's own screen drawn in a monospaced font. In your terminal it uses your terminal's font.</sub>
 
 ## How the Planner thinks
 
@@ -229,7 +291,7 @@ Study Log never downloads anything, so it uses the fonts already on your compute
 
 ## Make it yours
 
-Each edition is a single script: the Python code that saves and serves, and the page's styles and script inside the `PAGE` string. Some easy tweaks:
+Each edition is a single script. In the web editions it holds the Python code that saves and serves, and the page's styles and script inside the `PAGE` string. The Console edition is Python only, and its look lives in a few named constants and functions. Some easy tweaks:
 
 **Minimal** (`study_tracker.py`)
 
@@ -249,23 +311,38 @@ Each edition is a single script: the Python code that saves and serves, and the 
 | Stopwatch face and metal | the `--d` and `--m` variables, and `function buildDial` for the shapes |
 | Scrolling status line | `function tickerText` |
 
-**Both**
+**Minimal and Vista**
 
 | Change | Look for |
 | --- | --- |
 | Pace limits | `function pace` |
 | Language of month and day names | `const LOCALE` |
 
-Restart the script and reload the page to see your changes. A change made in one edition does not appear in the other.
+**Console** (`study_tracker_console.py`)
+
+| Change | Look for |
+| --- | --- |
+| Colours | `THEME = Theme(`. The 16-colour version is made from it in `_sixteen`. |
+| Digit thickness | `DIGIT_WEIGHT`. It is 11 by default. 8 is lighter, 14 is bolder. |
+| Digit width and spacing | `digit_width` and `digit_gap` |
+| The frame and the stopwatch | `draw_case` and `draw_stopwatch` |
+| Pace limits | `def pace_of` |
+| Names of months and days | `MONTHS` and `WEEKDAYS` |
+| When Stop asks how long you really studied | `LONG_SESSION` |
+
+Restart the script to see your changes, and reload the page if you use a web edition. A change made in one edition does not appear in the others.
 
 ## The inside machinery
 
 ```mermaid
 flowchart LR
-    B["Your browser<br>timer, planner, charts"] <-->|"127.0.0.1 only"| S["study_tracker.py<br>Python standard library"]
+    B["Your browser<br>timer, planner, charts"] <-->|"127.0.0.1 only"| S["study_tracker.py or<br>study_tracker_vista.py<br>Python standard library"]
     S <--> D[("study_data.json")]
     S --> K[("study_backups/")]
+    T["Your terminal<br>study_tracker_console.py<br>Python standard library"] <--> D
+    T --> K
 ```
+
 
 There is no `requirements.txt` because there is nothing to install. The page is plain HTML, CSS, JavaScript and SVG, with no frameworks.
 
