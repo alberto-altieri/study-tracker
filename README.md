@@ -9,6 +9,7 @@ just a single python file that runs fully locally
 There are two different looks avaliable, the **Minimal** tracker, the **Vista** chronometer or even the two **Console** versions
 
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-2a583c)
+![C](https://img.shields.io/badge/C-00599C?logo=c&logoColor=white)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-0f243a)
 ![License: MIT](https://img.shields.io/badge/license-MIT-b32228)
 
