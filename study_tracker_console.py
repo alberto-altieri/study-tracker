@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Study Log, console edition: an offline study chronometer that lives in your terminal.
+"""Study Tracker, console edition: an offline study chronometer that lives in your terminal.
 
 Run:   python study_tracker_console.py
 Quit:  press Q (the chronometer keeps counting if it is running, because the time is saved in your data)
@@ -252,9 +252,9 @@ class Store:
             raise DataError("%s: %s" % (self.path, error))
         if (not isinstance(data, dict) or not isinstance(data.get("rev"), int) or isinstance(data.get("rev"), bool)
                 or not isinstance(data.get("subjects"), list) or not isinstance(data.get("sessions"), list)):
-            raise DataError("%s is not a Study Log data file" % self.path)
+            raise DataError("%s is not a Study Tracker data file" % self.path)
         if is_number(data.get("version")) and data["version"] > VERSION:
-            raise DataError("%s was written by a newer version of Study Log" % self.path)
+            raise DataError("%s was written by a newer version of Study Tracker" % self.path)
         return normalize(data)
 
     def backup(self):
@@ -1002,7 +1002,7 @@ class Terminal:
     # -- setup and teardown
     def __enter__(self):
         if not (sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()):
-            raise TerminalError("Study Log needs a real terminal window. Start it from a command prompt, "
+            raise TerminalError("Study Tracker needs a real terminal window. Start it from a command prompt, "
                                 "PowerShell or Terminal window.")
         try:
             sys.stdout.reconfigure(errors="replace")
@@ -1018,10 +1018,10 @@ class Terminal:
             self.handle = kernel.GetStdHandle(-11)
             mode = wintypes.DWORD()
             if not kernel.GetConsoleMode(self.handle, ctypes.byref(mode)):
-                raise TerminalError("This window is not a console that Study Log can draw in.")
+                raise TerminalError("This window is not a console that Study Tracker can draw in.")
             self.saved = mode.value
             if not kernel.SetConsoleMode(self.handle, mode.value | 0x0005):  # processed output + virtual terminal
-                raise TerminalError("This console cannot show colours. Study Log needs Windows 10 or newer, "
+                raise TerminalError("This console cannot show colours. Study Tracker needs Windows 10 or newer, "
                                     "ideally in Windows Terminal.")
         else:
             import termios
@@ -2813,18 +2813,18 @@ class App:
             path = typed_path(v["path"])
             try:
                 if path.stat().st_size > MAX_FILE:
-                    return "That file is too large to be a Study Log backup."
+                    return "That file is too large to be a Study Tracker backup."
                 with open(path, encoding="utf-8") as handle:
                     imported = json.load(handle)
             except (OSError, ValueError):
-                return "That file is not a Study Log backup."
+                return "That file is not a Study Tracker backup."
             if not isinstance(imported, dict) or not isinstance(imported.get("subjects"), list) \
                     or not isinstance(imported.get("sessions"), list):
-                return "That file is not a Study Log backup."
+                return "That file is not a Study Tracker backup."
             self.modal = Question("Replace everything?", "Replace everything here with the contents of this file?",
                                   lambda: replace(imported), yes_label="Replace")
         self.modal = Form("Import a backup", [Field("path", "File", required=True)], save, save_label="Import",
-                          intro="Type or paste the path of a Study Log backup file. Everything here is replaced by it.")
+                          intro="Type or paste the path of a Study Tracker backup file. Everything here is replaced by it.")
 
     # -- keys
     def on_key(self, k):
@@ -2984,7 +2984,7 @@ class App:
 
     def draw_header(self, cv):
         th, w = self.theme, cv.w
-        cv.put(1, 0, "STUDY LOG", th.accent, attrs=BOLD)
+        cv.put(1, 0, "STUDY TRACKER", th.accent, attrs=BOLD)
         x = 12
         for i, (key, name) in enumerate(TABS):
             label = "%d %s" % (i + 1, name if w >= 100 else SHORT_TABS[key])
@@ -3034,7 +3034,7 @@ class App:
         th = self.theme
         cv = Canvas(w, h, th.text, th.bg)
         if w < MIN_SIZE[0] or h < MIN_SIZE[1]:
-            lines = ["Study Log needs a larger window.", "It is %d x %d now; it needs at least %d x %d." % (w, h, MIN_SIZE[0], MIN_SIZE[1]),
+            lines = ["Study Tracker needs a larger window.", "It is %d x %d now; it needs at least %d x %d." % (w, h, MIN_SIZE[0], MIN_SIZE[1]),
                      "Make this window bigger (or use a smaller font)."]
             for i, line in enumerate(lines):
                 cv.put(max(0, (w - len(line)) // 2), max(0, h // 2 - 1 + i), clip(line, w), th.text if i == 0 else th.soft,
@@ -3082,8 +3082,8 @@ class App:
     def window_title(self):
         timer = self.data["timer"]
         if not timer:
-            return "Study Log"
-        return "%s%s - Study Log" % ("" if timer["startedAt"] else "Paused ", clock_text(self.elapsed()))
+            return "Study Tracker"
+        return "%s%s - Study Tracker" % ("" if timer["startedAt"] else "Paused ", clock_text(self.elapsed()))
 
     def check_disk(self):
         """Pick up changes made by another window or edition."""
@@ -3148,7 +3148,7 @@ def encodable(text="\u2588\u2500\u25cf"):
 
 
 def web_edition_running(path, ports=range(8765, 8775)):
-    """The design of a Study Log web edition that is serving this data file right now, or None."""
+    """The design of a Study Tracker web edition that is serving this data file right now, or None."""
     for port in ports:
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -3185,7 +3185,7 @@ def main(argv=None):
 
     other = web_edition_running(path)
     if other:
-        stop_with("The %s edition of Study Log is already running on this data. Close its window "
+        stop_with("The %s edition of Study Tracker is already running on this data. Close its window "
                   "(or press Ctrl+C in it), then start this one again." % other.capitalize())
     try:
         store = Store(path)
@@ -3207,7 +3207,7 @@ def main(argv=None):
     timer = app.data["timer"]
     if timer:
         print("The chronometer is still %s (%s). It keeps its time while this window is closed; "
-              "start Study Log again to continue." % ("running" if timer["startedAt"] else "paused", clock_text(app.elapsed())))
+              "start Study Tracker again to continue." % ("running" if timer["startedAt"] else "paused", clock_text(app.elapsed())))
     else:
         print("Your data is saved in %s" % path)
 

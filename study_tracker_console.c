@@ -1,5 +1,5 @@
 /*
- * Study Log, console edition, in C: an offline study chronometer that lives in your terminal.
+ * Study Tracker, console edition, in C: an offline study chronometer that lives in your terminal.
  *
  * This is the same program as study_tracker_console.py, line for line where it matters: the same screens, keys,
  * options and data file (study_data.json, shared with the web editions), only much faster. A screen is drawn in
@@ -116,7 +116,7 @@ static void term_emergency_restore(void); /* defined with the terminal */
 
 static void die(const char *message) {
     term_emergency_restore();
-    fprintf(stderr, "Study Log: %s\n", message);
+    fprintf(stderr, "Study Tracker: %s\n", message);
     exit(1);
 }
 
@@ -2093,11 +2093,11 @@ static int store_load(const Store *s, Arena *a, J **out, char *err, size_t errsz
     }
     J *rev = jfind(d, "rev"), *subs = jfind(d, "subjects"), *ses = jfind(d, "sessions"), *ver = jfind(d, "version");
     if (d->t != J_OBJ || !rev || rev->t != J_INT || !subs || subs->t != J_ARR || !ses || ses->t != J_ARR) {
-        snprintf(err, errsz, "%s is not a Study Log data file", s->path);
+        snprintf(err, errsz, "%s is not a Study Tracker data file", s->path);
         return ST_DATA;
     }
     if (jis_num(ver) && jnum(ver) > VERSION) {
-        snprintf(err, errsz, "%s was written by a newer version of Study Log", s->path);
+        snprintf(err, errsz, "%s was written by a newer version of Study Tracker", s->path);
         return ST_DATA;
     }
     normalize(a, d, now_sec() * 1000.0);
@@ -3561,7 +3561,7 @@ static int term_open(char *err, size_t errsz) {
     h_in = GetStdHandle(STD_INPUT_HANDLE);
     h_out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (!GetConsoleMode(h_out, &mode) || !GetConsoleMode(h_in, &saved_in)) {
-        snprintf(err, errsz, "This window is not a console that Study Log can draw in. Start it from a command prompt, "
+        snprintf(err, errsz, "This window is not a console that Study Tracker can draw in. Start it from a command prompt, "
                              "PowerShell or Windows Terminal window.");
         return 0;
     }
@@ -3569,7 +3569,7 @@ static int term_open(char *err, size_t errsz) {
     /* processed output + virtual terminal; and no wrapping to the next row at the end of a row (the last cell of the
      * last row can be written without the window scrolling) */
     if (!SetConsoleMode(h_out, (mode | 0x0005) & ~0x0002u)) {
-        snprintf(err, errsz, "This console cannot show colours. Study Log needs Windows 10 or newer, ideally in Windows Terminal.");
+        snprintf(err, errsz, "This console cannot show colours. Study Tracker needs Windows 10 or newer, ideally in Windows Terminal.");
         return 0;
     }
     /* keys come as events: no line editing, no echo, no Ctrl+C handling, no mouse selection; window changes are reported */
@@ -3694,11 +3694,11 @@ static int term_open(char *err, size_t errsz) {
     struct termios raw;
     struct sigaction sa;
     if (!isatty(0) || !isatty(1)) {
-        snprintf(err, errsz, "Study Log needs a real terminal window. Start it from a command prompt, PowerShell or Terminal window.");
+        snprintf(err, errsz, "Study Tracker needs a real terminal window. Start it from a command prompt, PowerShell or Terminal window.");
         return 0;
     }
     if (tcgetattr(0, &saved_tio) != 0) {
-        snprintf(err, errsz, "This window is not a terminal that Study Log can draw in.");
+        snprintf(err, errsz, "This window is not a terminal that Study Tracker can draw in.");
         return 0;
     }
     tio_saved = 1;
@@ -6142,15 +6142,15 @@ static const char *save_import(App *app, Modal *m) {
     FInfo fi;
     size_t n = 0;
     const char *why = "";
-    if (os_stat(path, &fi) && fi.size > MAX_FILE) return "That file is too large to be a Study Log backup.";
+    if (os_stat(path, &fi) && fi.size > MAX_FILE) return "That file is too large to be a Study Tracker backup.";
     char *text = os_stat(path, &fi) ? read_file(path, &n, MAX_FILE + 1, &why) : NULL;
-    if (!text) return "That file is not a Study Log backup.";
+    if (!text) return "That file is not a Study Tracker backup.";
     Modal *q = modal_new(M_QUESTION, "Replace everything?");
     J *imported = jparse(&q->ar, text, n, err, sizeof err);
     free(text);
     if (!imported || !is_object_with_lists(imported)) {
         modal_free(q);
-        return "That file is not a Study Log backup.";
+        return "That file is not a Study Tracker backup.";
     }
     q->kind = QA_IMPORT;
     q->payload = imported;
@@ -6165,7 +6165,7 @@ static void app_import(App *app) {
     Modal *m = modal_new(M_FORM, "Import a backup");
     m->kind = FK_IMPORT;
     m->save_label = "Import";
-    m->intro = "Type or paste the path of a Study Log backup file. Everything here is replaced by it.";
+    m->intro = "Type or paste the path of a Study Tracker backup file. Everything here is replaced by it.";
     form_field(m, "path", "File", F_TEXT, "", 1, "");
     app_open_modal(app, m);
 }
@@ -6435,7 +6435,7 @@ static int footer_keys(const App *app, Hint *out) {
 static void draw_header(App *app, Canvas *cv) {
     const Theme *th = &app->theme;
     int w = cv->w, x = 12;
-    put(cv, 1, 0, "STUDY LOG", th->accent, NC, BOLD);
+    put(cv, 1, 0, "STUDY TRACKER", th->accent, NC, BOLD);
     for (int i = 0; i < NTABS; i++) {
         const char *label = afmt(&app->fa, "%d %s", i + 1, w >= 100 ? TAB_NAME[i] : SHORT_TABS[i]);
         tab_label(cv, x, 0, label, i == app->tab, th);
@@ -6506,7 +6506,7 @@ static void app_draw(App *app) {
     canvas_reset(cv, w, h, th->text, th->bg, 0);
     app->focus.has = 0;
     if (w < MIN_W || h < MIN_H) {
-        const char *lines[3] = {"Study Log needs a larger window.", afmt(&app->fa, "It is %d x %d now; it needs at least %d x %d.", w, h, MIN_W, MIN_H),
+        const char *lines[3] = {"Study Tracker needs a larger window.", afmt(&app->fa, "It is %d x %d now; it needs at least %d x %d.", w, h, MIN_W, MIN_H),
                                 "Make this window bigger (or use a smaller font)."};
         for (int i = 0; i < 3; i++)
             put(cv, imax(0, (w - (int)strlen(lines[i])) / 2), imax(0, h / 2 - 1 + i), clip(&app->fa, lines[i], w), i == 0 ? th->text : th->soft, NC, i == 0 ? BOLD : 0);
@@ -6598,9 +6598,9 @@ static int wait_ms(const App *app) {
 static const char *window_title(App *app) {
     const Timer *t = &app->model.timer;
     char clock[32];
-    if (!t->on) return "Study Log";
+    if (!t->on) return "Study Tracker";
     clock_text(app_elapsed(app), clock);
-    return afmt(&app->fa, "%s%s - Study Log", t->started ? "" : "Paused ", clock);
+    return afmt(&app->fa, "%s%s - Study Tracker", t->started ? "" : "Paused ", clock);
 }
 
 /* Pick up changes made by another window or edition. */
@@ -7385,7 +7385,7 @@ int main(int argc, char **argv) {
     if (web_edition_running(path, design, sizeof design)) {
         design[0] = (char)(design[0] >= 'a' && design[0] <= 'z' ? design[0] - 32 : design[0]);
         for (w = 1; design[w]; w++) design[w] = (char)(design[w] >= 'A' && design[w] <= 'Z' ? design[w] + 32 : design[w]);
-        stop_with(afmt(&boot, "The %s edition of Study Log is already running on this data. Close its window "
+        stop_with(afmt(&boot, "The %s edition of Study Tracker is already running on this data. Close its window "
                               "(or press Ctrl+C in it), then start this one again.", design));
     }
     depth = opt.no_color ? 0 : detect_depth(opt.colors);
@@ -7402,7 +7402,7 @@ int main(int argc, char **argv) {
         char clock[32];
         clock_text(app_elapsed(app), clock);
         print_utf8(stdout, afmt(&boot, "The chronometer is still %s (%s). It keeps its time while this window is closed; "
-                                       "start Study Log again to continue.\n",
+                                       "start Study Tracker again to continue.\n",
                                 app->model.timer.started ? "running" : "paused", clock));
     } else {
         print_utf8(stdout, afmt(&boot, "Your data is saved in %s\n", path));
