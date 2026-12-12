@@ -1,5 +1,5 @@
 /*
- * Study Tracker, console edition, in C: an offline study chronometer that lives in your terminal.
+ * Study Log, console edition, in C: an offline study chronometer that lives in your terminal.
  *
  * This is the same program as study_tracker_console.py, line for line where it matters: the same screens, keys,
  * options and data file (study_data.json, shared with the web editions), only much faster. A screen is drawn in
@@ -116,7 +116,7 @@ static void term_emergency_restore(void); /* defined with the terminal */
 
 static void die(const char *message) {
     term_emergency_restore();
-    fprintf(stderr, "Study Tracker: %s\n", message);
+    fprintf(stderr, "Study Log: %s\n", message);
     exit(1);
 }
 
@@ -691,35 +691,42 @@ static char *days_text(Arena *a, int days) {
 /* A moment, as the calendar and the clock of this computer see it. */
 typedef struct {
     Day day;
-    int hour, minute, second, wday;
+    int hour, minute, second;
     ll micro;
 } Local;
 
+/* The calendar and the clock of this computer at a moment. When the system cannot say (Windows knows no time before
+ * 1970 or after 3000) or the year would fall outside 1 to 9999 (only a hand-edited file holds such a moment), the
+ * moment is shown in UTC, at the nearest end of that range: the Python edition does the same. */
 static Local local_of_seconds(ll secs, ll micro) {
     Local l;
-    memset(&l, 0, sizeof l);
     time_t t = (time_t)secs;
-    struct tm *tm = localtime(&t);
-    if (!tm) {
-        t = 0;
-        tm = gmtime(&t);
+    struct tm *tm = secs > -100000000000000LL && secs < 100000000000000LL ? localtime(&t) : NULL;
+    memset(&l, 0, sizeof l);
+    if (tm && tm->tm_year >= 1 - 1900 && tm->tm_year <= 9999 - 1900) {
+        l.day = days_from_civil(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday);
+        l.hour = tm->tm_hour;
+        l.minute = tm->tm_min;
+        l.second = tm->tm_sec > 59 ? 59 : tm->tm_sec;
+    } else {
+        if (secs < -62135596800LL || secs > 253402300799LL) {
+            secs = secs < 0 ? -62135596800LL : 253402300799LL;
+            micro = 0;
+        }
+        l.day = (Day)floordiv(secs, 86400);
+        secs -= (ll)l.day * 86400;
+        l.hour = (int)(secs / 3600);
+        l.minute = (int)(secs / 60 % 60);
+        l.second = (int)(secs % 60);
     }
-    l.day = days_from_civil(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday);
-    l.hour = tm->tm_hour;
-    l.minute = tm->tm_min;
-    l.second = tm->tm_sec > 59 ? 59 : tm->tm_sec;
-    l.wday = weekday_of(l.day);
     l.micro = micro;
     return l;
 }
 
 /* datetime.fromtimestamp(ms / 1000), microseconds and all */
 static Local local_dt(double ms) {
-    double t = ms / 1000.0, whole, frac;
-    /* The calendar runs from the year 1 to the year 9999, like Python's datetime. A start time outside it (only a
-     * hand-edited file has one) is shown at the nearest end, and the file keeps what it holds. */
-    if (!(t >= -62135596800.0)) t = -62135596800.0; /* (also when t is not a number) */
-    if (t > 253402300799.0) t = 253402300799.0;
+    double t = ms == ms ? ms / 1000.0 : 0.0, whole, frac;
+    if (t > 1e15 || t < -1e15) t = t > 0 ? 1e15 : -1e15; /* far outside the calendar either way */
     whole = (double)(ll)t;
     frac = t - whole;
     ll secs = (ll)whole, micro = round_even(frac * 1e6);
@@ -738,20 +745,29 @@ static Day today_of(double now) {
     return local_of_seconds((ll)f, 0).day;
 }
 
-/* The moment (in milliseconds since 1970) that a date and a time on the clock of this computer mean. */
+/* What the clock of this computer shows at the moment u, as seconds since 1970 as if that were UTC. */
+static ll local_clock(ll u) {
+    Local l = local_of_seconds(u, 0);
+    return (ll)l.day * 86400 + l.hour * 3600 + l.minute * 60 + l.second;
+}
+
+/* The moment (in milliseconds since 1970) that a date and a time on the clock of this computer mean, found by the same
+ * steps as Python's datetime.timestamp(): when summer time ends and a time happens twice, the first one; when summer
+ * time starts and a time is skipped, the time read with the offset from before the change. */
 static ll local_ms(Day day, int hour, int minute) {
-    struct tm t;
-    int y, m, d;
-    civil_from_days(day, &y, &m, &d);
-    memset(&t, 0, sizeof t);
-    t.tm_year = y - 1900;
-    t.tm_mon = m - 1;
-    t.tm_mday = d;
-    t.tm_hour = hour;
-    t.tm_min = minute;
-    t.tm_isdst = -1;
-    time_t s = mktime(&t);
-    return (ll)((double)s * 1000.0);
+    ll t = (ll)day * 86400 + hour * 3600 + minute * 60, a = local_clock(t) - t, b, u1 = t - a, u2;
+    ll t1 = local_clock(u1);
+    if (t1 == t) { /* found one: is there an earlier one? */
+        u2 = u1 - 86400;
+        b = local_clock(u2) - u2;
+        if (a == b) return u1 * 1000;
+    } else {
+        b = t1 - u1;
+    }
+    u2 = t - b;
+    if (local_clock(u2) == t) return u2 * 1000;
+    if (t1 == t) return u1 * 1000;
+    return (u1 > u2 ? u1 : u2) * 1000; /* in the skipped hour */
 }
 
 /* the clock of this computer, as seconds since 1970 with a fraction */
@@ -895,11 +911,13 @@ static J *jnew(Arena *a, int t) {
     j->t = (u8)t;
     return j;
 }
-static J *jstr(Arena *a, const char *s) {
-    J *j = jnew(a, J_STR);
+static J *jtext_of(Arena *a, int t, const char *s) { /* a string, or the digits of a big number */
+    J *j = jnew(a, t);
     j->u.s = astr(a, s);
     return j;
 }
+#define jstr(a, s) jtext_of(a, J_STR, s)
+#define jbig(a, s) jtext_of(a, J_BIG, s)
 static J *jint(Arena *a, ll i) {
     J *j = jnew(a, J_INT);
     j->u.i = i;
@@ -908,11 +926,6 @@ static J *jint(Arena *a, ll i) {
 static J *jflt(Arena *a, double d) {
     J *j = jnew(a, J_FLT);
     j->u.d = d;
-    return j;
-}
-static J *jbig(Arena *a, const char *digits) {
-    J *j = jnew(a, J_BIG);
-    j->u.s = astr(a, digits);
     return j;
 }
 static J *jarr(Arena *a) { return jnew(a, J_ARR); }
@@ -932,14 +945,18 @@ static double jnum(const J *v) {
 static int jis_str(const J *v) { return v && v->t == J_STR; }
 static const char *jtext(const J *v) { return jis_str(v) ? v->u.s : ""; }
 
-static void jpush(Arena *a, J *arr, J *v) {
-    if (arr->n == arr->cap) {
-        int cap = arr->cap ? arr->cap * 2 : 8;
-        J **bigger = (J **)aalloc(a, sizeof(J *) * (size_t)cap);
-        if (arr->n) memcpy(bigger, arr->u.a, sizeof(J *) * (size_t)arr->n);
-        arr->u.a = bigger;
-        arr->cap = cap;
+/* room for one more item in an array or an object (whose items are size bytes each) */
+static void *jroom(Arena *a, J *j, void *items, size_t size) {
+    if (j->n == j->cap) {
+        void *bigger = aalloc(a, size * (size_t)(j->cap = j->cap ? j->cap * 2 : 8));
+        if (j->n) memcpy(bigger, items, size * (size_t)j->n);
+        return bigger;
     }
+    return items;
+}
+
+static void jpush(Arena *a, J *arr, J *v) {
+    arr->u.a = (J **)jroom(a, arr, arr->u.a, sizeof(J *));
     arr->u.a[arr->n++] = v;
 }
 
@@ -957,13 +974,7 @@ static void jset(Arena *a, J *o, const char *key, J *v) {
             o->u.o[i].v = v;
             return;
         }
-    if (o->n == o->cap) {
-        int cap = o->cap ? o->cap * 2 : 8;
-        JKV *bigger = (JKV *)aalloc(a, sizeof(JKV) * (size_t)cap);
-        if (o->n) memcpy(bigger, o->u.o, sizeof(JKV) * (size_t)o->n);
-        o->u.o = bigger;
-        o->cap = cap;
-    }
+    o->u.o = (JKV *)jroom(a, o, o->u.o, sizeof(JKV));
     o->u.o[o->n].k = astr(a, key);
     o->u.o[o->n].v = v;
     o->n++;
@@ -1041,6 +1052,8 @@ static int hex4(const char *s, u32 *out) {
     return 1;
 }
 
+static const char ESCAPED[] = "\"\\/bfnrt", UNESCAPED[] = "\"\\/\b\f\n\r\t"; /* the escapes of JSON and what they stand for */
+
 /* a string; p->p is at the opening quote. Returns the decoded text in the arena, or NULL. */
 static char *jstring(JP *p) {
     const char *s = ++p->p, *q = s;
@@ -1064,17 +1077,10 @@ static char *jstring(JP *p) {
             *o++ = *s++;
             continue;
         }
-        s++;
-        switch (*s) {
-        case '"': *o++ = '"'; break;
-        case '\\': *o++ = '\\'; break;
-        case '/': *o++ = '/'; break;
-        case 'b': *o++ = '\b'; break;
-        case 'f': *o++ = '\f'; break;
-        case 'n': *o++ = '\n'; break;
-        case 'r': *o++ = '\r'; break;
-        case 't': *o++ = '\t'; break;
-        case 'u': {
+        const char *e = *++s ? strchr(ESCAPED, *s) : NULL;
+        if (e) {
+            *o++ = UNESCAPED[e - ESCAPED];
+        } else if (*s == 'u') {
             u32 c, d;
             if (q - s < 5 || !hex4(s + 1, &c)) {
                 p->p = s;
@@ -1092,9 +1098,7 @@ static char *jstring(JP *p) {
                 c = 0xfffd; /* a string with a zero in it cannot be kept as C text */
             }
             o += u8put(o, c);
-            break;
-        }
-        default:
+        } else {
             p->p = s;
             jfail(p, "bad escape in a string");
             return NULL;
@@ -1104,6 +1108,11 @@ static char *jstring(JP *p) {
     *o = 0;
     p->p = q + 1;
     return out;
+}
+
+static const char *jdigits(const char *q, const char *end) {
+    while (q < end && *q >= '0' && *q <= '9') q++;
+    return q;
 }
 
 static int jword(JP *p, const char *word) {
@@ -1172,41 +1181,29 @@ static J *jvalue(JP *p) {
     if (c == 'n' && jword(p, "null")) return &j_null;
     if (c == 'N' && jword(p, "NaN")) return jflt(p->a, NAN);
     if (c == 'I' && jword(p, "Infinity")) return jflt(p->a, INFINITY);
-    if (c == '-' || (c >= '0' && c <= '9')) {
-        const char *s = p->p, *q = s;
+    if (c == '-' && jword(p, "-Infinity")) return jflt(p->a, -INFINITY);
+    if (c == '-' || (c >= '0' && c <= '9')) { /* -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?, like Python's json */
+        const char *s = p->p, *q = s + (c == '-'), *d;
         int is_float = 0;
-        if (*q == '-') {
-            q++;
-            if (q < p->end && *q == 'I' && (p->end - q) >= 8 && memcmp(q, "Infinity", 8) == 0) {
-                p->p = q + 8;
-                return jflt(p->a, -INFINITY);
-            }
-        }
-        if (q < p->end && *q == '0') q++;
-        else if (q < p->end && *q >= '1' && *q <= '9')
-            while (q < p->end && *q >= '0' && *q <= '9') q++;
-        else {
+        if (q >= p->end || *q < '0' || *q > '9') {
             p->p = q;
             return jfail(p, "expecting a value");
         }
+        q = *q == '0' ? q + 1 : jdigits(q, p->end);
         if (q < p->end && *q == '.') {
-            const char *d = q + 1;
-            if (d >= p->end || *d < '0' || *d > '9') {
+            if ((d = jdigits(q + 1, p->end)) == q + 1) {
                 p->p = d;
                 return jfail(p, "expecting digits after the point");
             }
-            while (d < p->end && *d >= '0' && *d <= '9') d++;
             q = d;
             is_float = 1;
         }
         if (q < p->end && (*q == 'e' || *q == 'E')) {
-            const char *d = q + 1;
-            if (d < p->end && (*d == '+' || *d == '-')) d++;
-            if (d >= p->end || *d < '0' || *d > '9') {
+            q += q + 1 < p->end && (q[1] == '+' || q[1] == '-') ? 2 : 1;
+            if ((d = jdigits(q, p->end)) == q) {
                 p->p = d;
                 return jfail(p, "expecting digits in the exponent");
             }
-            while (d < p->end && *d >= '0' && *d <= '9') d++;
             q = d;
             is_float = 1;
         }
@@ -1215,8 +1212,7 @@ static J *jvalue(JP *p) {
         if (!is_float) {
             errno = 0;
             ll v = strtoll(text, NULL, 10);
-            if (errno != ERANGE) return jint(p->a, v);
-            return jbig(p->a, text);
+            return errno == ERANGE ? jbig(p->a, text) : jint(p->a, v);
         }
         return jflt(p->a, strtod(text, NULL));
     }
@@ -1246,144 +1242,64 @@ static J *jparse(Arena *a, const char *text, size_t n, char *err, size_t errsz) 
 
 /* ---- writing --------------------------------------------------------------------------------------------- */
 
-/* Python's repr(float): the shortest digits that read back as the same number */
+/* Python's repr(float) (out holds 48 bytes): the fewest digits that read back as the same number, written out in full
+ * from 0.0001 up to 10^16 (with ".0" when it is whole) and with an exponent outside that. */
 static void float_repr(double x, char *out) {
-    if (x != x) {
-        strcpy(out, "NaN");
+    int digits = 1, point;
+    if (x != x || x - x != 0) { /* not a number, or infinite */
+        strcpy(out, x != x ? "NaN" : x < 0 ? "-Infinity" : "Infinity");
         return;
     }
-    if (x - x != 0) {
-        strcpy(out, x < 0 ? "-Infinity" : "Infinity");
-        return;
-    }
-    char buf[48];
-    int prec;
-    for (prec = 1; prec <= 17; prec++) {
-        snprintf(buf, sizeof buf, "%.*e", prec - 1, x);
-        if (strtod(buf, NULL) == x) break;
-    }
-    const char *s = buf;
-    int neg = 0;
-    if (*s == '-') {
-        neg = 1;
-        s++;
-    }
-    char digits[24];
-    int nd = 0;
-    while (*s && *s != 'e') {
-        if (*s != '.') digits[nd++] = *s;
-        s++;
-    }
-    int exp10 = atoi(s + 1);
-    while (nd > 1 && digits[nd - 1] == '0') nd--;
-    digits[nd] = 0;
-    int decpt = exp10 + 1; /* the value is 0.DIGITS * 10^decpt */
-    char *o = out;
-    if (neg) *o++ = '-';
-    if (digits[0] == '0') {
-        strcpy(o, "0.0");
-        return;
-    }
-    if (decpt > -4 && decpt <= 16) {
-        if (decpt <= 0) {
-            *o++ = '0';
-            *o++ = '.';
-            for (int i = 0; i < -decpt; i++) *o++ = '0';
-            memcpy(o, digits, (size_t)nd);
-            o += nd;
-        } else if (decpt >= nd) {
-            memcpy(o, digits, (size_t)nd);
-            o += nd;
-            for (int i = nd; i < decpt; i++) *o++ = '0';
-            *o++ = '.';
-            *o++ = '0';
-        } else {
-            memcpy(o, digits, (size_t)decpt);
-            o += decpt;
-            *o++ = '.';
-            memcpy(o, digits + decpt, (size_t)(nd - decpt));
-            o += nd - decpt;
-        }
-        *o = 0;
-    } else {
-        *o++ = digits[0];
-        if (nd > 1) {
-            *o++ = '.';
-            memcpy(o, digits + 1, (size_t)(nd - 1));
-            o += nd - 1;
-        }
-        {
-            int e = decpt - 1, ae = e < 0 ? -e : e;
-            if (ae > 999) ae = 999; /* a double never has more than three digits here */
-            snprintf(o, 8, "e%c%02d", e < 0 ? '-' : '+', ae);
-        }
-    }
+    while (snprintf(out, 48, "%.*e", digits - 1, x), digits < 17 && strtod(out, NULL) != x) digits++;
+    point = atoi(strchr(out, 'e') + 1) + 1; /* the digits stand for 0.DIGITS times 10 to this power */
+    if (point > -4 && point <= 16) snprintf(out, 48, "%.*f", digits > point ? digits - point : 1, x);
 }
 
 static void jwrite_string(Buf *b, const char *s) {
     bputc(b, '"');
     for (; *s; s++) {
-        u8 c = (u8)*s;
-        switch (c) {
-        case '"': bputs(b, "\\\""); break;
-        case '\\': bputs(b, "\\\\"); break;
-        case '\n': bputs(b, "\\n"); break;
-        case '\r': bputs(b, "\\r"); break;
-        case '\t': bputs(b, "\\t"); break;
-        case '\b': bputs(b, "\\b"); break;
-        case '\f': bputs(b, "\\f"); break;
-        default:
-            if (c < 0x20) bprintf(b, "\\u%04x", c);
-            else bputc(b, (char)c);
+        const char *e = *s != '/' ? strchr(UNESCAPED, *s) : NULL; /* (json.dump leaves "/" as it is) */
+        if (e) {
+            bputc(b, '\\');
+            bputc(b, ESCAPED[e - UNESCAPED]);
+        } else if ((u8)*s < 0x20) {
+            bprintf(b, "\\u%04x", (u8)*s);
+        } else {
+            bputc(b, *s);
         }
     }
     bputc(b, '"');
 }
 
 static void jwrite_at(Buf *b, const J *v, int level) {
+    char t[48];
     switch (v->t) {
     case J_NULL: bputs(b, "null"); break;
     case J_BOOL: bputs(b, v->u.i ? "true" : "false"); break;
     case J_INT: bprintf(b, "%lld", v->u.i); break;
     case J_BIG: bputs(b, v->u.s); break;
-    case J_FLT: {
-        char t[48];
+    case J_FLT:
         float_repr(v->u.d, t);
         bputs(b, t);
         break;
-    }
     case J_STR: jwrite_string(b, v->u.s); break;
-    case J_ARR:
+    default: { /* an array or an object, one item a line, indented by one space a level */
+        int obj = v->t == J_OBJ;
         if (!v->n) {
-            bputs(b, "[]");
+            bputs(b, obj ? "{}" : "[]");
             break;
         }
-        bputc(b, '[');
+        bputc(b, obj ? '{' : '[');
         for (int i = 0; i < v->n; i++) {
-            bputs(b, i ? ",\n" : "\n");
-            for (int k = 0; k <= level; k++) bputc(b, ' ');
-            jwrite_at(b, v->u.a[i], level + 1);
+            bprintf(b, "%s%*s", i ? ",\n" : "\n", level + 1, "");
+            if (obj) {
+                jwrite_string(b, v->u.o[i].k);
+                bputs(b, ": ");
+            }
+            jwrite_at(b, obj ? v->u.o[i].v : v->u.a[i], level + 1);
         }
-        bputc(b, '\n');
-        for (int k = 0; k < level; k++) bputc(b, ' ');
-        bputc(b, ']');
-        break;
-    default:
-        if (!v->n) {
-            bputs(b, "{}");
-            break;
-        }
-        bputc(b, '{');
-        for (int i = 0; i < v->n; i++) {
-            bputs(b, i ? ",\n" : "\n");
-            for (int k = 0; k <= level; k++) bputc(b, ' ');
-            jwrite_string(b, v->u.o[i].k);
-            bputs(b, ": ");
-            jwrite_at(b, v->u.o[i].v, level + 1);
-        }
-        bputc(b, '\n');
-        for (int k = 0; k < level; k++) bputc(b, ' ');
-        bputc(b, '}');
+        bprintf(b, "\n%*s%c", level, "", obj ? '}' : ']');
+    }
     }
 }
 
@@ -1400,8 +1316,17 @@ typedef struct {
 
 typedef struct {
     char **name;
-    int n;
+    int n, cap;
 } Names;
+
+static void names_add(Names *out, Arena *a, const char *name) {
+    if (out->n == out->cap) {
+        char **bigger = (char **)aalloc(a, sizeof(char *) * (size_t)(out->cap = out->cap ? out->cap * 2 : 64));
+        if (out->n) memcpy(bigger, out->name, sizeof(char *) * (size_t)out->n);
+        out->name = bigger;
+    }
+    out->name[out->n++] = astr(a, name);
+}
 
 #ifdef _WIN32
 #define PATHSEP '\\'
@@ -1503,23 +1428,13 @@ static int os_list(const char *dir, Names *out, Arena *a) {
     wchar_t pattern[PATHMAX + 4];
     WIN32_FIND_DATAW fd;
     char name[PATHMAX];
-    out->n = 0;
-    out->name = NULL;
     if (!to_wide(dir, pattern, PATHMAX)) return 0;
     wcscat(pattern, L"\\*");
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return 0;
-    int cap = 64;
-    out->name = (char **)aalloc(a, sizeof(char *) * (size_t)cap);
     do {
         from_wide(fd.cFileName, name, (int)sizeof name);
-        if (out->n == cap) {
-            char **bigger = (char **)aalloc(a, sizeof(char *) * (size_t)cap * 2);
-            memcpy(bigger, out->name, sizeof(char *) * (size_t)cap);
-            out->name = bigger;
-            cap *= 2;
-        }
-        out->name[out->n++] = astr(a, name);
+        names_add(out, a, name);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return 1;
@@ -1570,20 +1485,8 @@ static int os_sync(FILE *f) { return fsync(fileno(f)); }
 static int os_list(const char *dir, Names *out, Arena *a) {
     DIR *d = opendir(dir);
     struct dirent *e;
-    int cap = 64;
-    out->n = 0;
-    out->name = NULL;
     if (!d) return 0;
-    out->name = (char **)aalloc(a, sizeof(char *) * (size_t)cap);
-    while ((e = readdir(d)) != NULL) {
-        if (out->n == cap) {
-            char **bigger = (char **)aalloc(a, sizeof(char *) * (size_t)cap * 2);
-            memcpy(bigger, out->name, sizeof(char *) * (size_t)cap);
-            out->name = bigger;
-            cap *= 2;
-        }
-        out->name[out->n++] = astr(a, e->d_name);
-    }
+    while ((e = readdir(d)) != NULL) names_add(out, a, e->d_name);
     closedir(d);
     return 1;
 }
@@ -1688,12 +1591,13 @@ static void path_join(const char *dir, const char *name, char *out, size_t cap) 
     snprintf(out, cap, "%s%s%s", dir, sep ? (PATHSEP == '/' ? "/" : "\\") : "", name);
 }
 
-/* A path the way Python's pathlib writes it: runs of separators become one, "." parts and a trailing separator go
- * (".." stays). What a person typed is cleaned like this, so the same file is always shown under the same name. */
-static void path_lexical(const char *in, char *out, size_t cap) {
-    size_t o = 0;
+/* A path the way Python's pathlib writes it: runs of separators become one, "." parts and a trailing separator go.
+ * What a person typed is cleaned like this, so the same file is always shown under the same name. With fold, a ".."
+ * also takes away the part before it, as Path.resolve() does for the parts of a path that do not exist. */
+static void path_tidy(const char *in, char *out, size_t cap, int fold) {
+    size_t o = 0, head, starts[PATHMAX / 2 + 1];
     const char *p = in;
-    int need_sep = 0; /* a separator goes before the next part */
+    int depth = 0;
     if (cap < 2) {
         if (cap) out[0] = 0;
         return;
@@ -1722,6 +1626,7 @@ static void path_lexical(const char *in, char *out, size_t cap) {
         PUT_CH('/');
     }
 #endif
+    head = o; /* the drive or the root: ".." cannot go above it */
     while (is_sep(*p)) p++;
     while (*p) {
         const char *s = p;
@@ -1729,10 +1634,14 @@ static void path_lexical(const char *in, char *out, size_t cap) {
         while (*p && !is_sep(*p)) p++;
         n = (size_t)(p - s);
         while (is_sep(*p)) p++;
-        if (n == 0 || (n == 1 && s[0] == '.')) continue;
-        if (need_sep) PUT_CH(PATHSEP);
+        if (n == 1 && s[0] == '.') continue;
+        if (fold && n == 2 && s[0] == '.' && s[1] == '.') {
+            if (depth) o = starts[--depth];
+            continue;
+        }
+        if (depth < COUNT(starts)) starts[depth++] = o;
+        if (o > head) PUT_CH(PATHSEP);
         while (n-- > 0) PUT_CH(*s++);
-        need_sep = 1;
     }
 #undef PUT_CH
     if (o == 0) out[o++] = '.';
@@ -1800,45 +1709,7 @@ static void path_resolve(const char *path, char *out, size_t cap) {
         }
     }
 #endif
-    /* by hand: split at the separators, drop "." and go up for "..", keeping a drive or the root in front */
-    {
-        char *segs[256], *p = full, *end;
-        int n = 0, i;
-        char head[8] = "";
-        size_t o = 0;
-        if (full[0] && full[1] == ':') {
-            head[0] = full[0];
-            head[1] = ':';
-            head[2] = 0;
-            p = full + 2;
-        }
-#ifdef _WIN32
-        else if (is_sep(full[0]) && is_sep(full[1]) && full[2] && !is_sep(full[2])) { /* \\server\share: both stay */
-            head[0] = PATHSEP;
-            head[1] = 0;
-        }
-#endif
-        for (end = p; *end; end++)
-            if (is_sep(*end)) *end = 0;
-            else if (end == p || end[-1] == 0) {
-                if (n < 256) segs[n++] = end;
-            }
-        {
-            int keep = 0;
-            for (i = 0; i < n; i++) {
-                if (strcmp(segs[i], ".") == 0) continue;
-                if (strcmp(segs[i], "..") == 0) {
-                    if (keep) keep--;
-                    continue;
-                }
-                segs[keep++] = segs[i];
-            }
-            n = keep;
-        }
-        o += (size_t)snprintf(out + o, cap - o, "%s", head);
-        for (i = 0; i < n && o < cap; i++) o += (size_t)snprintf(out + o, cap - o, "%c%s", PATHSEP, segs[i]);
-        if (n == 0 && o < cap) snprintf(out + o, cap - o, "%c", PATHSEP);
-    }
+    path_tidy(full, out, cap, 1); /* nothing of it exists, or the system cannot say */
 }
 
 /* the folder the program is in, where the data lives unless --data says otherwise */
@@ -1857,8 +1728,7 @@ static void exe_dir(const char *argv0, char *out, size_t cap) {
     if (n > 0) path[n] = 0;
     else path[0] = 0;
 #endif
-    if (!path[0] && argv0 && strchr(argv0, '/')) snprintf(path, sizeof path, "%s", argv0);
-    if (!path[0] && argv0 && strchr(argv0, '\\')) snprintf(path, sizeof path, "%s", argv0);
+    if (!path[0] && argv0 && strpbrk(argv0, "/\\")) snprintf(path, sizeof path, "%s", argv0);
     if (!path[0]) {
         if (!os_cwd(out, cap)) snprintf(out, cap, ".");
         return;
@@ -1926,10 +1796,7 @@ typedef struct {
     char temp[PATHMAX + 8];
 } Store;
 
-typedef struct {
-    int ok;
-    ll size, mtime_ns;
-} Stamp;
+typedef FInfo Stamp; /* when a file is known to have been changed: whether it exists, its size and its time */
 
 static void store_init(Store *s, const char *path) {
     snprintf(s->path, sizeof s->path, "%s", path);
@@ -1945,12 +1812,8 @@ static void store_init(Store *s, const char *path) {
 }
 
 static Stamp store_stamp(const Store *s) {
-    FInfo fi;
     Stamp st;
-    os_stat(s->path, &fi);
-    st.ok = fi.ok;
-    st.size = fi.size;
-    st.mtime_ns = fi.mtime_ns;
+    os_stat(s->path, &st);
     return st;
 }
 
@@ -1971,10 +1834,6 @@ static J *n_whole(Arena *a, const J *x) {
     if (n->t == J_FLT && n->u.d == ffloor(n->u.d) && n->u.d < 9.0e18) return jint(a, (ll)n->u.d);
     return n;
 }
-
-static int is_zero_num(const J *x) { return jnum(x) == 0; }
-
-static int full_date(const char *s, Day *out) { return parse_day(s, out); }
 
 /* does a subject with this id exist? */
 static int known_id(const J *subjects, const char *id) {
@@ -2017,8 +1876,8 @@ static void normalize(Arena *a, J *d, double now_ms) {
         jset(a, x, "id", jstr(a, id[0] ? id : new_id(a)));
         jset(a, x, "name", jstr(a, name[0] ? name : "Untitled"));
         jset(a, x, "color", jint(a, c % 8));
-        jset(a, x, "goalHours", is_zero_num(goal) ? &j_null : goal);
-        jset(a, x, "examDate", (jis_str(exam) && full_date(exam->u.s, &ignored)) ? exam : &j_null);
+        jset(a, x, "goalHours", jnum(goal) == 0 ? &j_null : goal);
+        jset(a, x, "examDate", (jis_str(exam) && parse_day(exam->u.s, &ignored)) ? exam : &j_null);
         jset(a, x, "difficulty", difficulty ? jint(a, difficulty) : &j_null);
         jpush(a, subs, x);
     }
@@ -2041,11 +1900,11 @@ static void normalize(Arena *a, J *d, double now_ms) {
     J *t = jfind(d, "timer"), *timer = &j_null;
     if (t && t->t == J_OBJ && t->n > 0) {
         J *started = n_whole(a, jfind(t, "startedAt")), *sid = jfind(t, "subjectId"), *first = n_whole(a, jfind(t, "firstStart"));
-        if (is_zero_num(started)) started = &j_null;
+        if (jnum(started) == 0) started = &j_null;
         jset(a, t, "subjectId", (jis_str(sid) && KNOWN(sid->u.s)) ? sid : &j_null);
         jset(a, t, "accumulated", n_num(jfind(t, "accumulated")));
         jset(a, t, "startedAt", started);
-        jset(a, t, "firstStart", !is_zero_num(first) ? first : started->t != J_NULL ? started : jint(a, (ll)now_ms));
+        jset(a, t, "firstStart", jnum(first) != 0 ? first : started->t != J_NULL ? started : jint(a, (ll)now_ms));
         timer = t;
     }
     J *rev = n_num(jfind(d, "rev"));
@@ -2093,11 +1952,11 @@ static int store_load(const Store *s, Arena *a, J **out, char *err, size_t errsz
     }
     J *rev = jfind(d, "rev"), *subs = jfind(d, "subjects"), *ses = jfind(d, "sessions"), *ver = jfind(d, "version");
     if (d->t != J_OBJ || !rev || rev->t != J_INT || !subs || subs->t != J_ARR || !ses || ses->t != J_ARR) {
-        snprintf(err, errsz, "%s is not a Study Tracker data file", s->path);
+        snprintf(err, errsz, "%s is not a Study Log data file", s->path);
         return ST_DATA;
     }
     if (jis_num(ver) && jnum(ver) > VERSION) {
-        snprintf(err, errsz, "%s was written by a newer version of Study Tracker", s->path);
+        snprintf(err, errsz, "%s was written by a newer version of Study Log", s->path);
         return ST_DATA;
     }
     normalize(a, d, now_sec() * 1000.0);
@@ -2105,10 +1964,37 @@ static int store_load(const Store *s, Arena *a, J **out, char *err, size_t errsz
     return ST_OK;
 }
 
+#ifdef _WIN32
+#define FOLD(c) ((c) >= 'A' && (c) <= 'Z' ? (c) + 32 : (c)) /* names on Windows are the same in capitals */
+#else
+#define FOLD(c) (c)
+#endif
+
+/* Is f the name of a backup? The rule of the Python editions: Path.glob(stem + "-????-??-??.json"), where each ? is any
+ * one character. */
+static int is_backup_name(const char *f, const char *stem) {
+    char pattern[300];
+    const char *p = pattern;
+    snprintf(pattern, sizeof pattern, "%s-\?\?\?\?-\?\?-\?\?.json", stem); /* (\? because ??- means ~ in C) */
+    for (; *p && *f; p++) {
+        if (*p == '?') u8next(&f);
+        else if (FOLD(*f) != FOLD(*p)) return 0;
+        else f++;
+    }
+    return !*p && !*f;
+}
+
+static int by_name(const void *a, const void *b) {
+    const u8 *x = *(u8 *const *)a, *y = *(u8 *const *)b;
+    for (; *x && FOLD(*x) == FOLD(*y); x++, y++) {
+    }
+    return FOLD(*x) - FOLD(*y);
+}
+
 /* Once a day, keep a copy of the data as it was before that day's first change (the last 14 copies stay). */
 static int store_backup(const Store *s, char *err, size_t errsz) {
     char name[PATHMAX], target[PATHMAX + 64];
-    int y, m, d, i, keep;
+    int y, m, d, i;
     FInfo fi;
     Arena scratch = {0};
     Names names;
@@ -2120,32 +2006,14 @@ static int store_backup(const Store *s, char *err, size_t errsz) {
         snprintf(err, errsz, "%s: %s", s->backups, strerror(errno));
         return ST_IO;
     }
-    size_t want = strlen(s->stem) + 1 + 10 + 5;
+    memset(&names, 0, sizeof names);
     if (os_list(s->backups, &names, &scratch)) {
         char **mine = (char **)aalloc(&scratch, sizeof(char *) * (size_t)(names.n + 1));
         int count = 0;
-        for (i = 0; i < names.n; i++) {
-            const char *f = names.name[i];
-            int fits = strlen(f) == want && strncmp(f, s->stem, strlen(s->stem)) == 0 && strcmp(f + want - 5, ".json") == 0;
-            for (size_t k = strlen(s->stem); fits && k < want - 5; k++) {
-                size_t at = k - strlen(s->stem);
-                int digit = f[k] >= '0' && f[k] <= '9';
-                if (at == 0 || at == 5 || at == 8) fits = f[k] == '-';
-                else fits = digit;
-            }
-            if (fits) mine[count++] = names.name[i];
-        }
-        for (i = 1; i < count; i++) { /* the oldest first: names that start with the date sort by date */
-            char *v = mine[i];
-            int k = i - 1;
-            while (k >= 0 && strcmp(mine[k], v) > 0) {
-                mine[k + 1] = mine[k];
-                k--;
-            }
-            mine[k + 1] = v;
-        }
-        keep = count - KEEP_BACKUPS;
-        for (i = 0; i < keep; i++) {
+        for (i = 0; i < names.n; i++)
+            if (is_backup_name(names.name[i], s->stem)) mine[count++] = names.name[i];
+        qsort(mine, (size_t)count, sizeof *mine, by_name); /* the oldest first: the names sort by their dates */
+        for (i = 0; i < count - KEEP_BACKUPS; i++) {
             char old[PATHMAX + 64];
             path_join(s->backups, mine[i], old, sizeof old);
             os_remove(old);
@@ -2474,7 +2342,6 @@ typedef struct {
     const Subj *x;
     double done;
     int has_days, days;
-    int has_left;
     double left, per_day, per_week, today_left, score;
     int status;
 } Out;
@@ -2496,7 +2363,6 @@ static void outlook(Out *o, const Subj *s, double done, double done_today, Day t
     o->has_days = has_exam;
     o->days = has_exam ? s->exam_day - today : 0;
     double planned = has_plan ? s->goal * 3600 : 0;
-    o->has_left = has_plan;
     o->left = has_plan ? (planned - done > 0 ? planned - done : 0) : 0;
     o->status = (has_exam && o->days < 0) ? S_PAST : (has_plan && o->left == 0) ? S_DONE : (!has_plan || !has_exam) ? S_INCOMPLETE : S_ACTIVE;
     if (o->status == S_ACTIVE) {
@@ -2607,7 +2473,6 @@ typedef struct {
     double best_sec;
     int streak_now, streak_best;
     double all_total;
-    Day monday;
     Row **everything;
     int neverything;
     PerDay everyday; /* the time on every day, for the calendar */
@@ -2772,7 +2637,6 @@ static int stats_build(Stats *st, const Model *m, int key, int filter, Day today
         st->all_total += st->everything[i]->sec;
     }
     streaks(&st->ar, st->everything, n, today, &st->streak_now, &st->streak_best);
-    st->monday = monday_of(today);
     return 1;
 }
 
@@ -2871,33 +2735,16 @@ static int nearest16(u32 c, int count) {
     return best;
 }
 
-static int cube_step(int v) {
-    int best = 0, bd = 0;
-    for (int i = 0; i < 6; i++) {
-        int d = CUBE[i] > v ? CUBE[i] - v : v - CUBE[i];
-        if (i == 0 || d < bd) {
-            bd = d;
-            best = i;
-        }
-    }
-    return best;
-}
+/* the step of the 256-colour cube nearest to v, and the grey (of 24) nearest to mean: the first one on a tie */
+static int cube_step(int v) { return v < 48 ? 0 : v <= 115 ? 1 : (v - 36) / 40; }
 
 static int nearest256(u32 c) {
-    int r = R_OF(c), g = G_OF(c), b = B_OF(c);
-    int cr = cube_step(r), cg = cube_step(g), cb = cube_step(b);
-    int best_d = distance(CUBE[cr], CUBE[cg], CUBE[cb], r, g, b), best = 16 + 36 * cr + 6 * cg + cb;
-    double mean = (double)(r + g + b) / 3.0, gd = 0;
-    int grey = 0;
-    for (int i = 0; i < 24; i++) {
-        double d = fabs_((double)(8 + 10 * i) - mean);
-        if (i == 0 || d < gd) {
-            gd = d;
-            grey = i;
-        }
-    }
-    if (distance(8 + 10 * grey, 8 + 10 * grey, 8 + 10 * grey, r, g, b) < best_d) best = 232 + grey;
-    return best;
+    int r = R_OF(c), g = G_OF(c), b = B_OF(c), cr = cube_step(r), cg = cube_step(g), cb = cube_step(b);
+    int grey = (int)fceil(((double)(r + g + b) / 3.0 - 8) / 10 - 0.5), level;
+    grey = grey < 0 ? 0 : grey > 23 ? 23 : grey;
+    level = 8 + 10 * grey;
+    return distance(level, level, level, r, g, b) < distance(CUBE[cr], CUBE[cg], CUBE[cb], r, g, b) ? 232 + grey
+                                                                                                     : 16 + 36 * cr + 6 * cg + cb;
 }
 
 /* What the terminal is told for a pair of colours at a colour depth (24, 256, 16 or 0). -1 means "its own default". */
@@ -3049,15 +2896,12 @@ static void canvas_stretch(Canvas *cv, int y) {
 
 /* Overwriting half of a double-width character blanks the other half. */
 static void unpair(Canvas *cv, int x, int y) {
-    Cell *row = &CELL(cv, 0, y);
-    if (row[x].ch == 0) {
-        if (x > 0) {
-            row[x - 1].ch = ' ';
-            row[x - 1].at &= 15u;
-        }
-    } else if (x + 1 < cv->w && row[x + 1].ch == 0) {
-        row[x + 1].ch = ' ';
-        row[x + 1].at &= 15u;
+    Cell *row = &CELL(cv, 0, y), *other = NULL;
+    if (row[x].ch == 0) other = x > 0 ? &row[x - 1] : NULL;
+    else if (x + 1 < cv->w && row[x + 1].ch == 0) other = &row[x + 1];
+    if (other) {
+        other->ch = ' ';
+        other->at &= 15u; /* (and its marks go) */
     }
 }
 
@@ -3144,18 +2988,14 @@ static void vline(Canvas *cv, int x, int y, int h, u32 ch, u32 fg, u32 bg) {
 
 /* A frame. The title sits in the top edge. */
 static void box(Canvas *cv, int x, int y, int w, int h, u32 fg, u32 bg, int dbl, const char *title, u32 title_fg, unsigned attrs) {
+    static const u32 LINES[2][6] = {{0x250c, 0x2510, 0x2514, 0x2518, 0x2500, 0x2502}, {0x2554, 0x2557, 0x255a, 0x255d, 0x2550, 0x2551}};
+    const u32 *l = LINES[dbl != 0]; /* corners (top left, top right, bottom left, bottom right), then - and | */
     if (w < 2 || h < 2) return;
-    u32 tl = dbl ? 0x2554 : 0x250c, tr = dbl ? 0x2557 : 0x2510, bl = dbl ? 0x255a : 0x2514, br = dbl ? 0x255d : 0x2518;
-    u32 hz = dbl ? 0x2550 : 0x2500, vt = dbl ? 0x2551 : 0x2502;
-    put_rep(cv, x, y, tl, 1, fg, bg, attrs);
-    put_rep(cv, x + 1, y, hz, w - 2, fg, bg, attrs);
-    put_rep(cv, x + w - 1, y, tr, 1, fg, bg, attrs);
-    put_rep(cv, x, y + h - 1, bl, 1, fg, bg, attrs);
-    put_rep(cv, x + 1, y + h - 1, hz, w - 2, fg, bg, attrs);
-    put_rep(cv, x + w - 1, y + h - 1, br, 1, fg, bg, attrs);
-    for (int yy = y + 1; yy < y + h - 1; yy++) {
-        put_rep(cv, x, yy, vt, 1, fg, bg, attrs);
-        put_rep(cv, x + w - 1, yy, vt, 1, fg, bg, attrs);
+    for (int yy = y; yy < y + h; yy++) {
+        int edge = yy == y ? 0 : yy == y + h - 1 ? 2 : -1;
+        put_rep(cv, x, yy, edge < 0 ? l[5] : l[edge], 1, fg, bg, attrs);
+        if (edge >= 0) put_rep(cv, x + 1, yy, l[4], w - 2, fg, bg, attrs);
+        put_rep(cv, x + w - 1, yy, edge < 0 ? l[5] : l[edge + 1], 1, fg, bg, attrs);
     }
     if (title && *title && w > 6) {
         Arena tmp = {0};
@@ -3213,40 +3053,15 @@ static void screen_forget(Screen *s) {
 
 /* the plain text stand-in for a character, when the terminal cannot show it */
 static char ascii_for(u32 c) {
-    switch (c) {
-    case 0x2500: return '-';
-    case 0x2502: return '|';
-    case 0x250c: case 0x2510: case 0x2514: case 0x2518: case 0x251c: case 0x2524: case 0x252c: case 0x2534: case 0x253c: return '+';
-    case 0x2550: return '=';
-    case 0x2551: return '|';
-    case 0x2554: case 0x2557: case 0x255a: case 0x255d: case 0x2560: case 0x2563: case 0x2566: case 0x2569: case 0x256c:
-    case 0x2564: case 0x2567: return '+';
-    case 0x2588: return '#';
-    case 0x2580: return '\'';
-    case 0x2584: return '_';
-    case 0x258c: return '[';
-    case 0x2590: return ']';
-    case 0x2591: return '.';
-    case 0x2592: return ':';
-    case 0x2593: return '%';
-    case 0x25cf: return '*';
-    case 0x25cb: return 'o';
-    case 0x25a0: return '#';
-    case 0x25a1: return 'o';
-    case 0x25ba: return '>';
-    case 0x25c4: return '<';
-    case 0x25b2: return '^';
-    case 0x25bc: return 'v';
-    case 0x2191: return '^';
-    case 0x2193: return 'v';
-    case 0x2190: return '<';
-    case 0x2192: return '>';
-    case 0x00b7: return '.';
-    case 0x2022: return '*';
-    case 0x00d7: return 'x';
-    case 0x2026: return '~';
-    default: return '?';
-    }
+    static const unsigned short FANCY[] = {0x2500, 0x2502, 0x250c, 0x2510, 0x2514, 0x2518, 0x251c, 0x2524, 0x252c, 0x2534,
+                                           0x253c, 0x2550, 0x2551, 0x2554, 0x2557, 0x255a, 0x255d, 0x2560, 0x2563, 0x2566,
+                                           0x2569, 0x256c, 0x2564, 0x2567, 0x2588, 0x2580, 0x2584, 0x258c, 0x2590, 0x2591,
+                                           0x2592, 0x2593, 0x25cf, 0x25cb, 0x25a0, 0x25a1, 0x25ba, 0x25c4, 0x25b2, 0x25bc,
+                                           0x2191, 0x2193, 0x2190, 0x2192, 0x00b7, 0x2022, 0x00d7, 0x2026};
+    static const char PLAIN[] = "-|+++++++++=|+++++++++++#'_[].:%*o#o><^v^v<>.*x~";
+    for (int i = 0; i < COUNT(FANCY); i++)
+        if (FANCY[i] == c) return PLAIN[i];
+    return '?';
 }
 
 static void emit_cell(Buf *o, const Cell *c, int ascii) {
@@ -3307,10 +3122,8 @@ static void screen_draw(Screen *s, const Canvas *cv, Buf *o) {
                 resolve(s->depth, c->fg, c->bg, &f, &g);
                 if (at != cur_at) { /* the attributes changed: start again from nothing */
                     bputs(o, "\x1b[0");
-                    if (at & BOLD) bputs(o, ";1");
-                    if (at & DIM) bputs(o, ";2");
-                    if (at & UNDER) bputs(o, ";4");
-                    if (at & REV) bputs(o, ";7");
+                    for (int bit = 0; bit < 4; bit++) /* BOLD, DIM, UNDER and REV are 1, 2, 4 and 8 */
+                        if (at & (1u << bit)) bprintf(o, ";%c", "1247"[bit]);
                     if (f >= 0) {
                         bputc(o, ';');
                         colour_param(o, s->depth, 0, f);
@@ -3357,42 +3170,24 @@ enum {
     K_CTRL_A, K_CTRL_C, K_CTRL_D, K_CTRL_E, K_CTRL_K, K_CTRL_L, K_CTRL_S, K_CTRL_U, K_CTRL_W
 };
 
+/* the key in keys at the place of c in codes, or 0 */
+static u32 key_of(const char *codes, const u32 *keys, unsigned c) {
+    const char *at = c > 0 && c < 256 ? (const char *)memchr(codes, (int)c, strlen(codes)) : NULL;
+    return at ? keys[at - codes] : 0;
+}
+
 /* what a control character on its own means */
 static u32 ctrl_key(u32 c) {
-    switch (c) {
-    case '\r': case '\n': return K_ENTER;
-    case '\t': return K_TAB;
-    case 0x7f: case 0x08: return K_BS;
-    case 0x03: return K_CTRL_C;
-    case 0x13: return K_CTRL_S;
-    case 0x15: return K_CTRL_U;
-    case 0x01: return K_CTRL_A;
-    case 0x05: return K_CTRL_E;
-    case 0x0c: return K_CTRL_L;
-    case 0x1b: return K_ESC;
-    case 0x04: return K_CTRL_D;
-    case 0x0b: return K_CTRL_K;
-    case 0x17: return K_CTRL_W;
-    default: return c;
-    }
+    static const u32 KEYS[] = {K_ENTER, K_ENTER, K_TAB, K_BS, K_BS, K_CTRL_C, K_CTRL_S, K_CTRL_U, K_CTRL_A, K_CTRL_E, K_CTRL_L,
+                               K_ESC, K_CTRL_D, K_CTRL_K, K_CTRL_W};
+    u32 k = key_of("\r\n\t\x7f\x08\x03\x13\x15\x01\x05\x0c\x1b\x04\x0b\x17", KEYS, c);
+    return k ? k : c;
 }
 
 #if !defined(_WIN32) || defined(STUDY_LOG_TEST)
 static u32 csi_key(int final) {
-    switch (final) {
-    case 'A': return K_UP;
-    case 'B': return K_DOWN;
-    case 'C': return K_RIGHT;
-    case 'D': return K_LEFT;
-    case 'H': return K_HOME;
-    case 'F': return K_END;
-    case 'Z': return K_BTAB;
-    case 'P': return K_F1;
-    case 'Q': return K_F2;
-    case 'R': return K_F3;
-    case 'S': return K_F4;
-    default: return 0;
-    }
+    static const u32 KEYS[] = {K_UP, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_BTAB, K_F1, K_F2, K_F3, K_F4};
+    return key_of("ABCDHFZPQRS", KEYS, (unsigned)final);
 }
 
 static u32 tilde_key(const unsigned char *p, int n) {
@@ -3468,27 +3263,10 @@ static int parse_keys(unsigned char *buf, int *n_io, int flush, u32 *keys, int c
 #endif
 
 #if defined(_WIN32) || defined(STUDY_LOG_TEST)
-/* A key press of the Windows console: the character it made (or 0), its virtual key code and the shift state. */
-static u32 win_key(unsigned ch, unsigned vk, unsigned state) {
-    if (ch) return ctrl_key(ch);
-    switch (vk) {
-    case 0x26: return K_UP;
-    case 0x28: return K_DOWN;
-    case 0x25: return K_LEFT;
-    case 0x27: return K_RIGHT;
-    case 0x24: return K_HOME;
-    case 0x23: return K_END;
-    case 0x21: return K_PGUP;
-    case 0x22: return K_PGDN;
-    case 0x2e: return K_DEL;
-    case 0x2d: return K_INS;
-    case 0x70: return K_F1;
-    case 0x71: return K_F2;
-    case 0x72: return K_F3;
-    case 0x73: return K_F4;
-    case 0x74: return K_F5;
-    default: (void)state; return 0;
-    }
+/* A key press of the Windows console: the character it made (or 0) and its virtual key code. */
+static u32 win_key(unsigned ch, unsigned vk) {
+    static const u32 KEYS[] = {K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_INS, K_F1, K_F2, K_F3, K_F4, K_F5};
+    return ch ? ctrl_key(ch) : key_of("\x26\x28\x25\x27\x24\x23\x21\x22\x2e\x2d\x70\x71\x72\x73\x74", KEYS, vk);
 }
 #endif
 
@@ -3561,7 +3339,7 @@ static int term_open(char *err, size_t errsz) {
     h_in = GetStdHandle(STD_INPUT_HANDLE);
     h_out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (!GetConsoleMode(h_out, &mode) || !GetConsoleMode(h_in, &saved_in)) {
-        snprintf(err, errsz, "This window is not a console that Study Tracker can draw in. Start it from a command prompt, "
+        snprintf(err, errsz, "This window is not a console that Study Log can draw in. Start it from a command prompt, "
                              "PowerShell or Windows Terminal window.");
         return 0;
     }
@@ -3569,7 +3347,7 @@ static int term_open(char *err, size_t errsz) {
     /* processed output + virtual terminal; and no wrapping to the next row at the end of a row (the last cell of the
      * last row can be written without the window scrolling) */
     if (!SetConsoleMode(h_out, (mode | 0x0005) & ~0x0002u)) {
-        snprintf(err, errsz, "This console cannot show colours. Study Tracker needs Windows 10 or newer, ideally in Windows Terminal.");
+        snprintf(err, errsz, "This console cannot show colours. Study Log needs Windows 10 or newer, ideally in Windows Terminal.");
         return 0;
     }
     /* keys come as events: no line editing, no echo, no Ctrl+C handling, no mouse selection; window changes are reported */
@@ -3608,7 +3386,7 @@ static int term_keys(int timeout_ms, u32 *keys, int cap) {
             } else if (vk == 0x09 && (st & 0x0010)) { /* Shift+Tab */
                 key = K_BTAB;
             } else {
-                key = win_key(ch, vk, st);
+                key = win_key(ch, vk);
             }
             if (key) { /* a key that is held down can arrive as one event with a repeat count */
                 int again = k->wRepeatCount > 1 ? (k->wRepeatCount < 32 ? k->wRepeatCount : 32) : 1;
@@ -3644,8 +3422,8 @@ static int kn = 0;
 static void term_write(const char *s, size_t n) {
     while (n > 0) {
         ssize_t w = write(1, s, n);
-        if (w < 0) {
-            if (errno == EINTR || errno == EAGAIN) continue;
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) {
             g_signal = SIGHUP; /* the terminal went away */
             return;
         }
@@ -3671,16 +3449,7 @@ static void term_size(int *cols, int *rows) {
 static void term_restore(void) {
     if (!term_on) return;
     term_on = 0;
-    {
-        const char *s = LEAVE_SEQ;
-        size_t n = strlen(s);
-        while (n > 0) { /* by hand: this may run from a failing program */
-            ssize_t w = write(1, s, n);
-            if (w <= 0) break;
-            s += w;
-            n -= (size_t)w;
-        }
-    }
+    term_write(LEAVE_SEQ, strlen(LEAVE_SEQ));
     if (tio_saved) {
         tcflush(0, TCIFLUSH);
         tcsetattr(0, TCSADRAIN, &saved_tio);
@@ -3694,11 +3463,11 @@ static int term_open(char *err, size_t errsz) {
     struct termios raw;
     struct sigaction sa;
     if (!isatty(0) || !isatty(1)) {
-        snprintf(err, errsz, "Study Tracker needs a real terminal window. Start it from a command prompt, PowerShell or Terminal window.");
+        snprintf(err, errsz, "Study Log needs a real terminal window. Start it from a command prompt, PowerShell or Terminal window.");
         return 0;
     }
     if (tcgetattr(0, &saved_tio) != 0) {
-        snprintf(err, errsz, "This window is not a terminal that Study Tracker can draw in.");
+        snprintf(err, errsz, "This window is not a terminal that Study Log can draw in.");
         return 0;
     }
     tio_saved = 1;
@@ -3710,12 +3479,11 @@ static int term_open(char *err, size_t errsz) {
     tcsetattr(0, TCSADRAIN, &raw);
     memset(&sa, 0, sizeof sa);
     sigemptyset(&sa.sa_mask);
-    sa.sa_handler = on_signal; /* no SA_RESTART: a signal wakes the wait for keys at once */
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
-    sigaction(SIGINT, &sa, NULL);
-    sa.sa_handler = on_winch;
-    sigaction(SIGWINCH, &sa, NULL);
+    for (int i = 0; i < 4; i++) { /* no SA_RESTART: a signal wakes the wait for keys at once */
+        static const int SIGNALS[4] = {SIGTERM, SIGHUP, SIGINT, SIGWINCH};
+        sa.sa_handler = i < 3 ? on_signal : on_winch;
+        sigaction(SIGNALS[i], &sa, NULL);
+    }
     signal(SIGPIPE, SIG_IGN);
     term_on = 1;
     atexit(term_emergency_restore);
@@ -3766,12 +3534,10 @@ static void term_emergency_restore(void) { term_restore(); }
 
 static void term_title(const char *text) {
     Arena a = {0};
-    Buf b = {0};
-    bputs(&b, "\x1b]0;");
-    bputs(&b, clean(&a, text));
-    bputc(&b, 7);
-    term_write(b.p, b.n);
-    free(b.p);
+    const char *title = clean(&a, text);
+    term_write("\x1b]0;", 4);
+    term_write(title, strlen(title));
+    term_write("\a", 1);
     afree(&a);
 }
 
@@ -5016,21 +4782,24 @@ static Row **session_list(App *app, int *nfound, Day **days, int *ndays) {
     return found;
 }
 
-/* the sessions of the days that are shown (the newest app->days of them) */
-static Row **visible_sessions(App *app, int *nflat, int *ndays_total) {
-    int n, nd;
-    Day *days;
-    Row **found = session_list(app, &n, &days, &nd);
-    int keep = imin(nd, app->days), count = 0;
+/* of the sessions found, those of the days that are shown (the newest app->days of them) */
+static Row **shown_sessions(App *app, Row **found, int n, const Day *days, int nd, int *nflat) {
+    int keep = imin(nd, app->days);
     Row **flat = (Row **)aalloc(&app->fa, sizeof(Row *) * (size_t)(n + 1));
+    *nflat = 0;
     for (int i = 0; i < n; i++) {
         int shown = 0;
         for (int k = 0; k < keep && !shown; k++) shown = days[k] == found[i]->day;
-        if (shown) flat[count++] = found[i];
+        if (shown) flat[(*nflat)++] = found[i];
     }
-    *nflat = count;
-    *ndays_total = nd;
     return flat;
+}
+
+static Row **visible_sessions(App *app, int *nflat, int *ndays_total) {
+    int n;
+    Day *days;
+    Row **found = session_list(app, &n, &days, ndays_total);
+    return shown_sessions(app, found, n, days, *ndays_total, nflat);
 }
 
 static void view_sessions(App *app, int w, int h) {
@@ -5053,13 +4822,8 @@ static void view_sessions(App *app, int w, int h) {
         press(cv, 0, y + 2, "A", "to log a past session.", th);
         return;
     }
-    int nshown = imin(nd, app->days), nflat = 0;
-    Row **flat = (Row **)aalloc(&app->fa, sizeof(Row *) * (size_t)(n + 1));
-    for (int i = 0; i < n; i++) {
-        int shown = 0;
-        for (int k = 0; k < nshown && !shown; k++) shown = days[k] == found[i]->day;
-        if (shown) flat[nflat++] = found[i];
-    }
+    int nshown = imin(nd, app->days), nflat;
+    Row **flat = shown_sessions(app, found, n, days, nd, &nflat);
     int cur = app->cursor[CUR_SESSIONS] = imax(0, imin(app->cursor[CUR_SESSIONS], nflat - 1));
     int index = 0;
     for (int d = 0; d < nshown; d++) {
@@ -5795,34 +5559,22 @@ typedef struct {
 
 static int ch_subject(void *ctx, Arena *a, J *d, int *outcome) {
     SubjectCtx *c = (SubjectCtx *)ctx;
-    J *subs = jfind(d, "subjects");
-    if (c->ident) {
-        for (int i = 0; i < subs->n; i++) {
-            J *s = subs->u.a[i];
-            if (strcmp(jtext(jfind(s, "id")), c->ident) != 0) continue;
-            jset(a, s, "name", jstr(a, c->name));
-            jset(a, s, "color", jint(a, c->color));
-            jset(a, s, "goalHours", c->hours > 0 ? jflt(a, c->hours) : &j_null);
-            jset(a, s, "examDate", c->exam ? jstr(a, c->exam) : &j_null);
-            jset(a, s, "difficulty", jint(a, c->difficulty));
-            *outcome = 1;
-            return 1;
-        }
-        *outcome = 0;
-        return 0;
-    }
-    J *s = jobj(a);
-    const char *id = new_id(a);
+    J *subs = jfind(d, "subjects"), *s = c->ident ? NULL : jobj(a);
+    for (int i = 0; c->ident && !s && i < subs->n; i++)
+        if (strcmp(jtext(jfind(subs->u.a[i], "id")), c->ident) == 0) s = subs->u.a[i];
+    *outcome = s != NULL;
+    if (!s) return 0; /* deleted in another window */
     jset(a, s, "name", jstr(a, c->name));
     jset(a, s, "color", jint(a, c->color));
     jset(a, s, "goalHours", c->hours > 0 ? jflt(a, c->hours) : &j_null);
     jset(a, s, "examDate", c->exam ? jstr(a, c->exam) : &j_null);
     jset(a, s, "difficulty", jint(a, c->difficulty));
-    jset(a, s, "id", jstr(a, id));
-    jpush(a, subs, s);
-    if (c->chrono_tab && timer_node(d)) jset(a, timer_node(d), "subjectId", jstr(a, id));
-    c->made = id;
-    *outcome = 1;
+    if (!c->ident) { /* a new subject */
+        c->made = new_id(a);
+        jset(a, s, "id", jstr(a, c->made));
+        jpush(a, subs, s);
+        if (c->chrono_tab && timer_node(d)) jset(a, timer_node(d), "subjectId", jstr(a, c->made));
+    }
     return 1;
 }
 
@@ -6003,6 +5755,7 @@ static const char *save_session(App *app, Modal *m) {
     int valid_time = colon > 0 && time_text[colon] == ':' && all_digits(time_text, 0, colon) && all_digits(time_text, colon + 1, (int)n) && n - (size_t)colon - 1 == 2;
     if (!valid_day) return "Write the date as YYYY-MM-DD.";
     if (day > today) return "The date cannot be in the future.";
+    if (day < 1) return "The date must be 2 January 1970 or later."; /* (an earlier start would be dropped on loading) */
     if (valid_time) {
         hour = atoi(time_text);
         minute = atoi(time_text + colon + 1);
@@ -6069,7 +5822,7 @@ static char *typed_path(Arena *a, const char *text) {
     }
     {
         char *clean_path = (char *)aalloc(a, strlen(p) + 2);
-        path_lexical(p, clean_path, strlen(p) + 2);
+        path_tidy(p, clean_path, strlen(p) + 2, 0);
         return clean_path;
     }
 }
@@ -6142,15 +5895,15 @@ static const char *save_import(App *app, Modal *m) {
     FInfo fi;
     size_t n = 0;
     const char *why = "";
-    if (os_stat(path, &fi) && fi.size > MAX_FILE) return "That file is too large to be a Study Tracker backup.";
+    if (os_stat(path, &fi) && fi.size > MAX_FILE) return "That file is too large to be a Study Log backup.";
     char *text = os_stat(path, &fi) ? read_file(path, &n, MAX_FILE + 1, &why) : NULL;
-    if (!text) return "That file is not a Study Tracker backup.";
+    if (!text) return "That file is not a Study Log backup.";
     Modal *q = modal_new(M_QUESTION, "Replace everything?");
     J *imported = jparse(&q->ar, text, n, err, sizeof err);
     free(text);
     if (!imported || !is_object_with_lists(imported)) {
         modal_free(q);
-        return "That file is not a Study Tracker backup.";
+        return "That file is not a Study Log backup.";
     }
     q->kind = QA_IMPORT;
     q->payload = imported;
@@ -6165,7 +5918,7 @@ static void app_import(App *app) {
     Modal *m = modal_new(M_FORM, "Import a backup");
     m->kind = FK_IMPORT;
     m->save_label = "Import";
-    m->intro = "Type or paste the path of a Study Tracker backup file. Everything here is replaced by it.";
+    m->intro = "Type or paste the path of a Study Log backup file. Everything here is replaced by it.";
     form_field(m, "path", "File", F_TEXT, "", 1, "");
     app_open_modal(app, m);
 }
@@ -6435,7 +6188,7 @@ static int footer_keys(const App *app, Hint *out) {
 static void draw_header(App *app, Canvas *cv) {
     const Theme *th = &app->theme;
     int w = cv->w, x = 12;
-    put(cv, 1, 0, "STUDY TRACKER", th->accent, NC, BOLD);
+    put(cv, 1, 0, "STUDY LOG", th->accent, NC, BOLD);
     for (int i = 0; i < NTABS; i++) {
         const char *label = afmt(&app->fa, "%d %s", i + 1, w >= 100 ? TAB_NAME[i] : SHORT_TABS[i]);
         tab_label(cv, x, 0, label, i == app->tab, th);
@@ -6506,7 +6259,7 @@ static void app_draw(App *app) {
     canvas_reset(cv, w, h, th->text, th->bg, 0);
     app->focus.has = 0;
     if (w < MIN_W || h < MIN_H) {
-        const char *lines[3] = {"Study Tracker needs a larger window.", afmt(&app->fa, "It is %d x %d now; it needs at least %d x %d.", w, h, MIN_W, MIN_H),
+        const char *lines[3] = {"Study Log needs a larger window.", afmt(&app->fa, "It is %d x %d now; it needs at least %d x %d.", w, h, MIN_W, MIN_H),
                                 "Make this window bigger (or use a smaller font)."};
         for (int i = 0; i < 3; i++)
             put(cv, imax(0, (w - (int)strlen(lines[i])) / 2), imax(0, h / 2 - 1 + i), clip(&app->fa, lines[i], w), i == 0 ? th->text : th->soft, NC, i == 0 ? BOLD : 0);
@@ -6598,9 +6351,9 @@ static int wait_ms(const App *app) {
 static const char *window_title(App *app) {
     const Timer *t = &app->model.timer;
     char clock[32];
-    if (!t->on) return "Study Tracker";
+    if (!t->on) return "Study Log";
     clock_text(app_elapsed(app), clock);
-    return afmt(&app->fa, "%s%s - Study Tracker", t->started ? "" : "Paused ", clock);
+    return afmt(&app->fa, "%s%s - Study Log", t->started ? "" : "Paused ", clock);
 }
 
 /* Pick up changes made by another window or edition. */
@@ -7197,147 +6950,8 @@ static void stop_with(const char *message) {
     exit(1);
 }
 
-/* ------------------------------------------------------------------------------------------------------------- *
- * the tests drive the program without a terminal: build with -DSTUDY_LOG_TEST and run with STUDY_LOG_TEST=1.
- * Each line on the standard input is a command (now, size, depth, ascii, key, text, tick, frame); every command is
- * answered with a line "OK <quit>", and a frame also sends what would have been written to the terminal.
- * ------------------------------------------------------------------------------------------------------------- */
-
 #ifdef STUDY_LOG_TEST
-static const struct {
-    const char *name;
-    u32 key;
-} KEY_NAMES[] = {{"enter", K_ENTER}, {"tab", K_TAB}, {"btab", K_BTAB}, {"bs", K_BS}, {"esc", K_ESC}, {"up", K_UP},
-                 {"down", K_DOWN}, {"left", K_LEFT}, {"right", K_RIGHT}, {"home", K_HOME}, {"end", K_END},
-                 {"pgup", K_PGUP}, {"pgdn", K_PGDN}, {"ins", K_INS}, {"del", K_DEL}, {"f1", K_F1}, {"f2", K_F2},
-                 {"f3", K_F3}, {"f4", K_F4}, {"f5", K_F5}, {"ctrl-a", K_CTRL_A}, {"ctrl-c", K_CTRL_C},
-                 {"ctrl-d", K_CTRL_D}, {"ctrl-e", K_CTRL_E}, {"ctrl-k", K_CTRL_K}, {"ctrl-l", K_CTRL_L},
-                 {"ctrl-s", K_CTRL_S}, {"ctrl-u", K_CTRL_U}, {"ctrl-w", K_CTRL_W}, {"space", ' '}};
-
-static int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-
-/* the name of a key, or the character itself */
-static void key_label(u32 k, char *out) {
-    int i;
-    for (i = 0; i < COUNT(KEY_NAMES); i++)
-        if (KEY_NAMES[i].key == k) {
-            strcpy(out, KEY_NAMES[i].name);
-            return;
-        }
-    if (k == 0) strcpy(out, "nul"); /* a zero byte cannot be written into a C string */
-    else out[u8put(out, k)] = 0;
-}
-
-static int test_key(const char *name, u32 *out) {
-    int i;
-    for (i = 0; i < COUNT(KEY_NAMES); i++)
-        if (strcmp(name, KEY_NAMES[i].name) == 0) {
-            *out = KEY_NAMES[i].key;
-            return 1;
-        }
-    {
-        const char *p = name;
-        u32 cp = u8next(&p);
-        if (*name && !*p) {
-            *out = cp;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void test_frame(App *app) {
-    app_draw(app);
-    app->out.n = 0;
-    screen_draw(&app->term, &app->screen, &app->out);
-    printf("TITLE %s\n", window_title(app));
-    printf("FRAME %lu\n", (unsigned long)app->out.n);
-    if (app->out.n) fwrite(app->out.p, 1, app->out.n, stdout);
-    printf("\n");
-}
-
-static void test_run(App *app) {
-    char line[8192];
-#ifdef _WIN32
-    _setmode(_fileno(stdin), _O_BINARY); /* no translation of line ends: a frame is sent as exact bytes */
-    _setmode(_fileno(stdout), _O_BINARY);
-#endif
-    while (fgets(line, sizeof line, stdin)) {
-        char *arg;
-        line[strcspn(line, "\r\n")] = 0;
-        arg = strchr(line, ' ');
-        if (arg) *arg++ = 0;
-        else arg = line + strlen(line);
-        if (strcmp(line, "now") == 0) {
-            test_now = strtod(arg, NULL);
-        } else if (strcmp(line, "size") == 0) {
-            int w = 80, h = 24;
-            if (sscanf(arg, "%d %d", &w, &h) == 2) {
-                app->w = w;
-                app->h = h;
-                screen_forget(&app->term);
-            }
-        } else if (strcmp(line, "depth") == 0) {
-            app->depth = app->term.depth = atoi(arg);
-            app->theme = app->depth == 16 ? theme16() : THEME;
-            screen_forget(&app->term);
-        } else if (strcmp(line, "ascii") == 0) {
-            app->ascii = app->term.ascii = atoi(arg);
-            screen_forget(&app->term);
-        } else if (strcmp(line, "key") == 0) {
-            u32 k;
-            if (test_key(arg, &k)) app_on_key(app, k);
-            else printf("BAD KEY %s\n", arg);
-        } else if (strcmp(line, "text") == 0) {
-            const char *p = arg;
-            while (*p) app_on_key(app, u8next(&p));
-        } else if (strcmp(line, "tick") == 0) {
-            check_disk(app);
-        } else if (strcmp(line, "frame") == 0) {
-            test_frame(app);
-        } else if (strcmp(line, "lexical") == 0) { /* a typed path, tidied like pathlib does */
-            char tidy[PATHMAX];
-            path_lexical(arg, tidy, sizeof tidy);
-            printf("LEX %s\n", tidy);
-        } else if (strcmp(line, "bytes") == 0) { /* raw terminal bytes as hex, then 1 when nothing more is coming */
-            unsigned char raw[1024];
-            u32 found[1024];
-            int n = 0, flush = 0, count, i;
-            const char *h = arg;
-            while (hex_digit(h[0]) >= 0 && hex_digit(h[1]) >= 0 && n < (int)sizeof raw) {
-                raw[n++] = (unsigned char)(hex_digit(h[0]) * 16 + hex_digit(h[1]));
-                h += 2;
-            }
-            flush = atoi(h);
-            count = parse_keys(raw, &n, flush, found, (int)COUNT(found));
-            printf("KEYS");
-            for (i = 0; i < count; i++) {
-                char label[16];
-                key_label(found[i], label);
-                printf(" %s", label);
-            }
-            printf("\nREST ");
-            for (i = 0; i < n; i++) printf("%02x", raw[i]);
-            printf("\n");
-        } else if (strcmp(line, "winkey") == 0) { /* a Windows key press (character, virtual key, shift state) and the key it must give */
-            unsigned ch = 0, vk = 0, st = 0;
-            char want[32] = "";
-            u32 code = 0;
-            sscanf(arg, "%u %u %u %31s", &ch, &vk, &st, want);
-            printf("WINKEY %d\n", test_key(want, &code) && win_key(ch, vk, st) == code);
-        } else if (strcmp(line, "split") == 0) { /* a Windows command line, split into its arguments */
-            Arena pieces = {0};
-            int n, i;
-            char **v = split_command_line(&pieces, arg, &n);
-            printf("ARGS %d\n", n);
-            for (i = 0; i < n; i++) printf("ARG %s\n", v[i]);
-            afree(&pieces);
-        }
-        printf("OK %d %d %d\n", app->quit, app->tab, app->modal ? app->modal->type : 0);
-        fflush(stdout);
-        if (app->quit) break;
-    }
-}
+static int test_main(App *app, const char *path); /* in tests/c_hook.c, which includes this file to drive the program */
 #endif
 
 /* ------------------------------------------------------------------------------------------------------------- *
@@ -7369,23 +6983,12 @@ int main(int argc, char **argv) {
         path_join(dir, "study_data.json", path, sizeof path);
     }
 #ifdef STUDY_LOG_TEST
-    {
-        const char *t = getenv("STUDY_LOG_TEST"), *n = getenv("STUDY_LOG_NOW");
-        if (n && *n) test_now = strtod(n, NULL);
-        if (t && *t) {
-            if (!app_init(app, path, 24, 0, 120, 34, err, sizeof err)) {
-                fprintf(stderr, "%s\n", err);
-                return 1;
-            }
-            test_run(app);
-            return 0;
-        }
-    }
+    if (getenv("STUDY_LOG_TEST") && *getenv("STUDY_LOG_TEST")) return test_main(app, path);
 #endif
     if (web_edition_running(path, design, sizeof design)) {
         design[0] = (char)(design[0] >= 'a' && design[0] <= 'z' ? design[0] - 32 : design[0]);
         for (w = 1; design[w]; w++) design[w] = (char)(design[w] >= 'A' && design[w] <= 'Z' ? design[w] + 32 : design[w]);
-        stop_with(afmt(&boot, "The %s edition of Study Tracker is already running on this data. Close its window "
+        stop_with(afmt(&boot, "The %s edition of Study Log is already running on this data. Close its window "
                               "(or press Ctrl+C in it), then start this one again.", design));
     }
     depth = opt.no_color ? 0 : detect_depth(opt.colors);
@@ -7402,7 +7005,7 @@ int main(int argc, char **argv) {
         char clock[32];
         clock_text(app_elapsed(app), clock);
         print_utf8(stdout, afmt(&boot, "The chronometer is still %s (%s). It keeps its time while this window is closed; "
-                                       "start Study Tracker again to continue.\n",
+                                       "start Study Log again to continue.\n",
                                 app->model.timer.started ? "running" : "paused", clock));
     } else {
         print_utf8(stdout, afmt(&boot, "Your data is saved in %s\n", path));
