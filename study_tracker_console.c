@@ -286,10 +286,8 @@ static double fabs_(double x) { return x < 0 ? -x : x; }
 
 /* Rounding like JavaScript's Math.round (halves go up), not like C's round or Python's round. */
 static ll half_up(double x) {
-    double f = ffloor(x + 0.5);
-    if (f >= 9.0e18) return (ll)9000000000000000000LL;
-    if (f <= -9.0e18) return (ll)-9000000000000000000LL;
-    return (ll)f;
+    if (x != x) return 0;
+    return (ll)ffloor((x > 1e18 ? 1e18 : x < -1e18 ? -1e18 : x) + 0.5);
 }
 
 /* Python's round(): the nearest whole number, halves to the even one (it is used for the microseconds of a time). */
@@ -329,8 +327,14 @@ static void sincos_tenths(int tenths, double *s, double *c) {
     }
 }
 
+#define NUMTEXT 320 /* room for any number written out in full with a few decimals (the largest has 309 digits) */
+
 /* Python's to_fixed(x, 1): one decimal, halves rounded up on the exact value of the number (0.25 -> 0.3). */
 static void fixed1(double x, char *out, size_t cap) {
+    if (x != x || x == INFINITY || x == -INFINITY) { /* spelled out: not every C library writes them the same way */
+        snprintf(out, cap, "%s", x != x ? "nan" : x > 0 ? "inf" : "-inf");
+        return;
+    }
     snprintf(out, cap, "%.1f", x);
     double q = x * 4.0; /* exact: a multiple of 0.25 that is not a multiple of 0.5 is a tie that C rounds to even */
     if (x > 0 && x < 9.0e15 && q == ffloor(q) && ((ll)q & 1) && ((ll)q % 4 == 1)) snprintf(out, cap, "%.1f", x + 0.05);
@@ -824,7 +828,7 @@ static char *dur(Arena *a, double sec) {
 static char *plural(Arena *a, ll n, const char *word) { return afmt(a, "%lld %s%s", n, word, n == 1 ? "" : "s"); }
 
 static char *hours_text(Arena *a, double hours) {
-    char t[64];
+    char t[NUMTEXT];
     trim_fixed1(hours, t, sizeof t);
     return afmt(a, "%s h", t);
 }
@@ -1855,12 +1859,14 @@ static void normalize(Arena *a, J *d, double now_ms) {
         J *dv = jfind(x, "difficulty");
         ll difficulty = 0;
         if (jis_str(dv)) {
-            Arena *t = a;
-            char *s = strip_text(t, dv->u.s);
-            int digits = *s != 0 && strlen(s) < 18;
+            const char *s = strip_text(a, dv->u.s);
+            int digits = *s != 0;
             for (const char *c = s; *c; c++)
                 if (*c < '0' || *c > '9') digits = 0;
-            if (digits) difficulty = strtoll(s, NULL, 10);
+            if (digits) { /* the number they spell, however long: past its leading zeros, one digit at most */
+                while (*s == '0' && s[1]) s++;
+                difficulty = s[1] ? 0 : *s - '0';
+            }
         } else if (jis_num(dv) && jnum(dv) == ffloor(jnum(dv)) && jnum(dv) < 1e9 && jnum(dv) > -1e9) {
             difficulty = (ll)jnum(dv);
         }
@@ -2324,7 +2330,7 @@ static void hourly(Row *const *rows, int n, double out[24]) {
     for (int h = 0; h < 24; h++) out[h] = 0;
     for (int i = 0; i < n; i++) {
         double at = rows[i]->start, left = rows[i]->sec;
-        for (int guard = 0; left > 0 && guard < 100000; guard++) {
+        for (int guard = 0; left > 0 && guard < 1000; guard++) { /* the first 1000 hours of a session */
             Local d = local_dt(at);
             double room = (double)(3600 - d.minute * 60 - d.second) - (double)d.micro / 1e6, part = left < room ? left : room;
             out[d.hour] += part;
@@ -3799,7 +3805,8 @@ static const u32 LEVEL_GLYPHS[5] = {0x00b7, 0x2591, 0x2592, 0x2593, 0x2588};
 /* A horizontal bar. The unfilled part is shown as light shading. */
 static void meter(Canvas *cv, int x, int y, int w, double fraction, u32 fg, u32 track) {
     if (w <= 0) return;
-    double f = fraction < 0.0 ? 0.0 : fraction > 1.0 ? 1.0 : fraction;
+    double f = fraction < 1.0 ? fraction : 1.0; /* Python's max(0.0, min(1.0, fraction)): not a number is 1 */
+    f = f > 0.0 ? f : 0.0;
     int halves = (int)half_up(f * w * 2), full = halves / 2, half = halves % 2;
     put_rep(cv, x, y, 0x2591, w, track, NC, 0);
     put_rep(cv, x, y, FULL, full, fg, NC, 0);
@@ -3813,14 +3820,19 @@ static void axis_label(ll v, char *out, size_t cap) {
     else snprintf(out, cap, "%gh", (double)v / 3600.0);
 }
 
+/* The step between the lines of the scale, and the top of the scale. A file edited by hand can hold any length:
+ * past a million years the scale stops (the bars are cut at the top), and its steps grow so that there are at most
+ * 40 lines. */
 static void chart_scale(double biggest, ll *step, ll *top) {
     static const ll steps[] = {900, 1800, 3600, 7200, 18000, 36000, 72000, 180000, 360000, 720000};
     ll s = 1800000;
+    if (biggest > 1e15) biggest = 1e15;
     for (int i = 0; i < COUNT(steps); i++)
         if (biggest / (double)steps[i] <= 4) {
             s = steps[i];
             break;
         }
+    while (biggest / (double)s > 40) s *= 10;
     double need = fceil(biggest / (double)s);
     *step = s;
     *top = (need < 2 ? 2 : (ll)need) * s;
@@ -3868,7 +3880,7 @@ static int bar_chart(Canvas *cv, int x, int y, int w, int h, const BarItem *item
     int centre_end = -99;
     for (int i = 0; i < count; i++) {
         int bx = left + i * slot + (slot - bw) / 2;
-        int level = (int)half_up(items[i].sec / (double)top * plot * 2);
+        int level = (int)half_up((items[i].sec < (double)top ? items[i].sec : (double)top) / (double)top * plot * 2);
         if (items[i].sec > 0) level = imax(1, level);
         for (int r = 0; r < level / 2; r++) put_rep(cv, bx, y + plot - 1 - r, FULL, bw, ink, NC, 0);
         if (level % 2) put_rep(cv, bx, y + plot - 1 - level / 2, 0x2584, bw, ink, NC, 0);
@@ -3876,7 +3888,7 @@ static int bar_chart(Canvas *cv, int x, int y, int w, int h, const BarItem *item
             Arena a = {0};
             const char *t = dur(&a, items[i].sec);
             int above = y + plot - 1 - (level + 1) / 2;
-            put(cv, left + i * slot + (slot - (int)strlen(t)) / 2, imax(y, above), t, th->text, NC, 0);
+            put(cv, left + i * slot + (int)floordiv(slot - (int)strlen(t), 2), imax(y, above), t, th->text, NC, 0);
             afree(&a);
         }
         char label[16];
@@ -4877,9 +4889,12 @@ static void subject_card(App *app, Canvas *cv, int x, int y, int w, int h, const
     put(cv, x + 2, y + 1, "\xe2\x97\x8f", colour, NC, 0);
     put(cv, x + 4, y + 1, clip(&app->fa, s->name, iw - 2), th->text, NC, BOLD);
     double goal = s->goal, percent = goal ? o->done * 100 / (goal * 3600) + 1e-9 : 0;
-    char num[32], fixed[32], pct[40];
+    char num[NUMTEXT], fixed[NUMTEXT], pct[NUMTEXT];
     if (!(percent == percent)) percent = 0;
-    snprintf(pct, sizeof pct, "%.0f", percent < 9.0e15 ? (double)(ll)percent : percent); /* int(percent), whatever its size */
+    if (percent == INFINITY) /* only a file edited by hand holds so much time that it does not fit a number */
+        snprintf(pct, sizeof pct, "inf");
+    else
+        snprintf(pct, sizeof pct, "%.0f", percent < 9.0e15 ? (double)(ll)percent : percent); /* int(percent), whatever its size */
     fixed1(o->done / 3600.0, fixed, sizeof fixed);
     const char *hours = FMT("%sh", fixed);
     put(cv, x + 2, y + 2, hours, th->text, NC, BOLD);
@@ -5586,7 +5601,7 @@ static void app_edit_subject(App *app, const Subj *subject) {
     Modal *m = modal_new(M_FORM, subject ? "Edit subject" : "New subject");
     m->kind = FK_SUBJECT;
     m->ident = subject ? astr(&m->ar, subject->id) : NULL;
-    char num[40];
+    char num[NUMTEXT];
     if (subject && subject->goal) trim_fixed1(subject->goal, num, sizeof num);
     else num[0] = 0;
     form_field(m, "name", "Name", F_TEXT, subject ? subject->name : "", 1, "");
@@ -5624,6 +5639,7 @@ static const char *save_subject(App *app, Modal *m) {
     const char *h = fval(app, m, "hours"), *exam = fval(app, m, "exam");
     Day day;
     if (*h && !parse_number(h, &hours)) return "Hours planned must be a number.";
+    if (hours - hours != 0) return "Hours planned must be a smaller number."; /* infinite: the file would say Infinity */
     if (*exam && !is_date_text(exam, &day)) return "Write the exam date as YYYY-MM-DD, for example 2027-01-14.";
     SubjectCtx c = {0};
     c.app = app;
@@ -5715,7 +5731,7 @@ static int ch_session(void *ctx, Arena *a, J *d, int *outcome) {
 
 static void app_edit_session(App *app, const Row *session) {
     Local start = local_dt(session ? session->start : app_now() * 1000);
-    char date[16], clock[8], minutes[40];
+    char date[16], clock[8], minutes[NUMTEXT];
     format_day(start.day, date);
     snprintf(clock, sizeof clock, "%02d:%02d", start.hour, start.minute);
     const char *flt = valid_filter(app, app->log_subject);
@@ -5724,7 +5740,7 @@ static void app_edit_session(App *app, const Row *session) {
     m->ident = session ? astr(&m->ar, jtext(jfind(session->j, "id"))) : NULL;
     snprintf(minutes, sizeof minutes, "%s", "30");
     if (session) { /* round(seconds / 60, 2), then one decimal */
-        char two[48];
+        char two[NUMTEXT];
         snprintf(two, sizeof two, "%.2f", session->sec / 60.0);
         trim_fixed1(strtod(two, NULL), minutes, sizeof minutes);
     }

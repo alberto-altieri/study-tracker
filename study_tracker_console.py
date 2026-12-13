@@ -66,6 +66,8 @@ EVERY_DIGIT = Context(prec=400)  # room for the digits of any float, so a goal o
 
 
 def to_fixed(x, digits):
+    if not math.isfinite(x):  # a total of more seconds than a number holds (only files edited by hand have one)
+        return "nan" if x != x else "inf" if x > 0 else "-inf"
     return str(Decimal(x).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP, context=EVERY_DIGIT))
 
 
@@ -182,6 +184,30 @@ def is_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+def too_deep(value, limit=64):
+    """Whether JSON values are nested deeper than limit levels. A real data file is 5 deep; Python could not even
+    write one that is a few hundred deep back to disk, so such a file is refused when it is read."""
+    waiting = [(value, 1)]
+    while waiting:
+        x, depth = waiting.pop()
+        if isinstance(x, (dict, list)):
+            if depth > limit:
+                return True
+            waiting.extend((v, depth + 1) for v in (x.values() if isinstance(x, dict) else x))
+    return False
+
+
+def read_json(text):
+    """JSON text as Python values; ValueError when it is not JSON or is nested too deeply."""
+    try:
+        data = json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    if too_deep(data):
+        raise ValueError("nested too deeply")
+    return data
+
+
 def normalize(d, now_ms=None):
     """Tidy loaded or imported data. Anything this version does not use is carried along untouched."""
     def num(x):
@@ -201,13 +227,13 @@ def normalize(d, now_ms=None):
     subjects = []
     for x in listing(d.get("subjects")):
         difficulty = x.get("difficulty")
-        if isinstance(difficulty, str) and difficulty.strip().isdigit():
+        if isinstance(difficulty, str) and re.fullmatch(r"[0-9]+", difficulty.strip()):  # ("\u00b2" is a digit to isdigit)
             difficulty = int(difficulty)
         difficulty = int(difficulty) if is_number(difficulty) and int(difficulty) == difficulty else None
         exam = x.get("examDate")
         subjects.append(dict(x, id=text(x.get("id")) or uid(), name=text(x.get("name")) or "Untitled",
                              color=int(num(x.get("color"))) % 8, goalHours=num(x.get("goalHours")) or None,
-                             examDate=exam if isinstance(exam, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", exam)
+                             examDate=exam if isinstance(exam, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", exam)
                              and parse_day(exam) else None,
                              difficulty=difficulty if difficulty in DIFFICULTY else None))
     known = {x["id"] for x in subjects}
@@ -239,6 +265,18 @@ def blank_data():
     return {"rev": 0, "version": VERSION, "subjects": [], "sessions": [], "timer": None}
 
 
+def replace_file(temp, path):
+    """os.replace, but a virus scanner or a file-syncing program that holds the file for a moment (on Windows) gets
+    about a second to let go of it."""
+    for wait in (0.02, 0.04, 0.08, 0.16, 0.32, 0.32, 0.32, None):
+        try:
+            return os.replace(temp, path)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 class Store:
     """Reads and writes the data file. Every change is applied to what is on disk right now, so a change made
     by another window (or by a web edition) is never overwritten."""
@@ -259,7 +297,7 @@ class Store:
             return blank_data()
         try:
             with open(self.path, encoding="utf-8") as handle:
-                data = json.load(handle)
+                data = read_json(handle.read())
         except (OSError, ValueError) as error:
             raise DataError("%s: %s" % (self.path, error))
         if (not isinstance(data, dict) or not isinstance(data.get("rev"), int) or isinstance(data.get("rev"), bool)
@@ -287,7 +325,7 @@ class Store:
             json.dump(data, handle, ensure_ascii=False, indent=1)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, self.path)
+        replace_file(temp, self.path)
 
     def update(self, change):
         """Apply change(data) to the data on disk and save it. Returns the data and whatever change returned.
@@ -392,11 +430,13 @@ def streaks(rows, today):
 
 
 def hourly(rows):
-    """Spreads each session over the clock hours it covered."""
+    """Spreads each session over the clock hours it covered: its first 1000 hours (six weeks), since a session that
+    is longer (a chronometer left running for months) says nothing about the time of day anyway."""
     out = [0.0] * 24
     for _, x in rows:
-        at, left = x["start"], x["seconds"]
-        while left > 0:
+        at, left, guard = x["start"], x["seconds"], 0
+        while left > 0 and guard < 1000:
+            guard += 1
             d = local_dt(at)
             part = min(left, 3600 - d.minute * 60 - d.second - d.microsecond / 1e6)
             out[d.hour] += part
@@ -1352,8 +1392,14 @@ def axis_label(v):
 
 
 def chart_scale(biggest):
+    """The step between the lines of the scale, and the top of the scale. A file edited by hand can hold any length:
+    past a million years the scale stops (the bars are cut at the top), and its steps grow so that there are at most
+    40 lines."""
+    biggest = min(biggest, 1e15)
     steps = [900, 1800, 3600, 7200, 18000, 36000, 72000, 180000, 360000, 720000]
     step = next((v for v in steps if biggest / v <= 4), 1800000)
+    while biggest / step > 40:
+        step *= 10
     return step, max(2, math.ceil(biggest / step)) * step
 
 
@@ -1387,7 +1433,7 @@ def bar_chart(canvas, x, y, w, h, items, theme, colour=None, values=False):
     centre_end = -99
     for i, item in enumerate(items):
         bx = left + i * slot + (slot - bw) // 2
-        level = half_up(item["sec"] / float(top) * plot * 2)
+        level = half_up(min(item["sec"], top) / float(top) * plot * 2)
         if item["sec"] > 0:
             level = max(1, level)
         for r in range(level // 2):
@@ -2087,10 +2133,12 @@ def subject_card(app, cv, x, y, w, h, o, selected):
     cv.put(x + 2, y + 1, "\u25cf", colour)
     cv.put(x + 4, y + 1, clip(s["name"], iw - 2), th.text, attrs=BOLD)
     goal = s["goalHours"]
-    percent = int(o["done"] * 100 / (goal * 3600) + 1e-9) if goal else 0
+    percent = o["done"] * 100 / (goal * 3600) + 1e-9 if goal else 0
+    # int() of it, whatever its size (only a file edited by hand holds so much time that it does not fit a number)
+    percent = "%d" % percent if math.isfinite(percent) else "inf" if percent > 0 else "0"
     hours = to_fixed(o["done"] / 3600.0, 1) + "h"
     cv.put(x + 2, y + 2, hours, th.text, attrs=BOLD)
-    cv.put(x + 3 + len(hours), y + 2, clip("of %sh goal (%d%%)" % (num_text(goal), percent) if goal else "No goal set", iw - len(hours) - 1),
+    cv.put(x + 3 + len(hours), y + 2, clip("of %sh goal (%s%%)" % (num_text(goal), percent) if goal else "No goal set", iw - len(hours) - 1),
            th.soft)
     meter(cv, x + 2, y + 3, iw, o["done"] / (goal * 3600.0) if goal else 0, colour, th.faint)
     cv.put(x + 2, y + 4, clip("Exam: %s" % s["examDate"] if s["examDate"] else "No exam date", iw), th.soft)
@@ -2167,10 +2215,10 @@ class Field:
     def shift(self, step):
         """PgUp and PgDn change a date by a day and a time by five minutes."""
         if self.kind == "date":
-            day = parse_day(self.text) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.text.strip()) else None
+            day = parse_day(self.text) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.text.strip()) else None
             self.text = ymd((day or date.today()) + timedelta(days=step))
         elif self.kind == "time":
-            m = re.fullmatch(r"(\d{1,2}):(\d{2})", self.text.strip())
+            m = re.fullmatch(r"([0-9]{1,2}):([0-9]{2})", self.text.strip())
             minutes = (int(m.group(1)) * 60 + int(m.group(2)) if m else 0) + 5 * step
             self.text = "%02d:%02d" % (minutes // 60 % 24, minutes % 60)
         self.pos = len(self.text)
@@ -2677,7 +2725,9 @@ class App:
                 hours = float(v["hours"]) if v["hours"] else 0
             except ValueError:
                 return "Hours planned must be a number."
-            if v["exam"] and not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", v["exam"]) and parse_day(v["exam"])):
+            if not math.isfinite(hours):  # hundreds of digits: the file would say Infinity, which the web pages refuse
+                return "Hours planned must be a smaller number."
+            if v["exam"] and not (re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v["exam"]) and parse_day(v["exam"])):
                 return "Write the exam date as YYYY-MM-DD, for example 2027-01-14."
             changes = {"name": v["name"], "color": int(v["colour"]), "goalHours": hours if hours > 0 else None,
                        "examDate": v["exam"] or None, "difficulty": int(v["difficulty"])}
@@ -2688,14 +2738,14 @@ class App:
                         if s["id"] == ident:
                             s.update(changes)
                             return ident
-                    raise NoChange(None)
+                    raise NoChange(False)
                 made = dict(changes, id=uid())
                 d["subjects"].append(made)
                 if self.tab == "chrono" and d["timer"]:
                     d["timer"]["subjectId"] = made["id"]
                 return made["id"]
-            result = self.change(run)
-            if result is None and ident:
+            result = self.change(run)  # (None when it could not be saved: a notice says so already)
+            if result is False and ident:
                 self.notice("Subject not found", "This subject was deleted in another window.")
             elif not ident and result and self.tab == "chrono":
                 self.pick, self.saved = result, ""
@@ -2743,8 +2793,8 @@ class App:
         ident = session["id"] if session else None
 
         def save(v):
-            day = parse_day(v["date"]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v["date"]) else None
-            clock = re.fullmatch(r"(\d{1,2}):(\d{2})", v["time"])
+            day = parse_day(v["date"]) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v["date"]) else None
+            clock = re.fullmatch(r"([0-9]{1,2}):([0-9]{2})", v["time"])
             if not day:
                 return "Write the date as YYYY-MM-DD."
             if day > today:
@@ -2773,7 +2823,7 @@ class App:
                     raise NoChange(False)
                 d["sessions"].append(dict(changes, id=uid(), start=start_ms))
                 return True
-            if not self.change(run) and ident:
+            if self.change(run) is False and ident:  # (None when it could not be saved: a notice says so already)
                 self.notice("Session not found", "This session was deleted in another window.")
 
         self.modal = Form("Edit session" if session else "Log a past session", fields, save)
@@ -2829,7 +2879,7 @@ class App:
                 if path.stat().st_size > MAX_FILE:
                     return "That file is too large to be a Study Log backup."
                 with open(path, encoding="utf-8") as handle:
-                    imported = json.load(handle)
+                    imported = read_json(handle.read())
             except (OSError, ValueError):
                 return "That file is not a Study Log backup."
             if not isinstance(imported, dict) or not isinstance(imported.get("subjects"), list) \

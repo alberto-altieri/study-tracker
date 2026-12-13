@@ -14,10 +14,12 @@ Needs Python 3.8 or newer. No packages to install and no internet connection.
 
 import argparse
 import json
+import math
 import os
 import shutil
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from datetime import date
@@ -39,9 +41,56 @@ class Conflict(Exception):
 
 
 def check_shape(data):
-    if (not isinstance(data, dict) or not isinstance(data.get("rev"), int)
+    if (not isinstance(data, dict) or not isinstance(data.get("rev"), int) or isinstance(data.get("rev"), bool)
             or not isinstance(data.get("subjects"), list) or not isinstance(data.get("sessions"), list)):
         raise ValueError("not a Study Log data file")
+
+
+def replace_file(temp, path):
+    """os.replace, but a virus scanner or a file-syncing program that holds the file for a moment (on Windows) gets
+    about a second to let go of it."""
+    for wait in (0.02, 0.04, 0.08, 0.16, 0.32, 0.32, 0.32, None):
+        try:
+            return os.replace(temp, path)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
+def too_deep(value, limit=64):
+    """Whether JSON values are nested deeper than limit levels. A real data file is 5 deep; Python could not even
+    write one that is a few hundred deep back to disk, so such a file is refused when it is read."""
+    waiting = [(value, 1)]
+    while waiting:
+        x, depth = waiting.pop()
+        if isinstance(x, (dict, list)):
+            if depth > limit:
+                return True
+            waiting.extend((v, depth + 1) for v in (x.values() if isinstance(x, dict) else x))
+    return False
+
+
+def finite(x):
+    """x with NaN and the infinities as null: JSON has no words for them, so the page could not read them."""
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    if isinstance(x, list):
+        return [finite(v) for v in x]
+    if isinstance(x, dict):
+        return {k: finite(v) for k, v in x.items()}
+    return x
+
+
+def read_json(text):
+    """JSON text as Python values; ValueError when it is not JSON or is nested too deeply."""
+    try:
+        data = json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    if too_deep(data):
+        raise ValueError("nested too deeply")
+    return data
 
 
 class Store:
@@ -54,7 +103,7 @@ class Store:
         if not self.path.exists():
             return {"rev": 0, "subjects": [], "sessions": [], "timer": None}
         with open(self.path, encoding="utf-8") as handle:
-            data = json.load(handle)
+            data = read_json(handle.read())
         check_shape(data)
         return data
 
@@ -85,7 +134,7 @@ class Store:
                 json.dump(data, handle, ensure_ascii=False, indent=1)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp, self.path)
+            replace_file(temp, self.path)
             return data["rev"]
 
 
@@ -752,7 +801,7 @@ async function load() {
   if (!r.ok) throw new Error(body.error);
   S = normalize(body);
 }
-let saving = false, dirty = false;
+let saving = false, dirty = false, saves = 0;  // saves: how many saves have gone through
 async function save() {
   dirty = true;
   if (saving) return;
@@ -770,12 +819,14 @@ async function save() {
         dirty = false;
         break;
       }
-      if (!r.ok) throw new Error();
+      if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || ""), {server: true});
       S.rev = (await r.json()).rev;
+      saves++;
       banner("");
     } catch (e) {
       dirty = true;
-      banner("Not saved. Check that the script is still running. Retrying...");
+      banner(e.server && e.message ? `Not saved: ${e.message}. Retrying...`
+        : "Not saved. Check that the script is still running. Retrying...");
       setTimeout(() => { saving = false; save(); }, 3000);
       return;
     }
@@ -1022,9 +1073,10 @@ function buildLcd() {
 }
 const lcd = buildLcd();
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const clockText = sec => { const w = Math.floor(sec); return `${pad(Math.floor(w / 3600))}:${pad(Math.floor(w / 60) % 60)}:${pad(w % 60)}`; };
 function paint() {
   const sec = elapsed(), whole = Math.floor(sec);
-  lcd.show(`${pad(Math.floor(whole / 3600))}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}`, running() && !calm.matches);
+  lcd.show(clockText(whole), running() && !calm.matches);
   dial.set((sec / 3600 % 12) * 30, (sec / 60 % 60) * 6, ((calm.matches ? whole : sec) % 60) * 6);
 }
 let frame = 0;
@@ -1037,7 +1089,7 @@ let drawnOn = "";  // the day the page was last drawn for
 setInterval(() => {
   if (S && drawnOn !== today() && !document.querySelector("dialog")) render();
   document.title = !S || !S.timer ? "Study Log"
-    : `${running() ? "" : "Paused "}${new Date(Math.floor(elapsed()) * 1000).toISOString().slice(11, 19)} - Study Log`;
+    : `${running() ? "" : "Paused "}${clockText(elapsed())} - Study Log`;
 }, 500);
 
 /* ---------- pages ---------- */
@@ -1047,9 +1099,11 @@ const header = (eyebrow, title, ...actions) => h("header", {class: "page"},
 const empty = (...kids) => h("div", {class: "empty"}, icon("info"), h("div", {}, kids));
 
 function chart(items, {small = false, focusable = false} = {}) {
-  const max = Math.max(0, ...items.map(x => x.sec));
+  // a file edited by hand can hold any length: past a million years the scale stops (the bars are cut at the top)
+  const max = Math.min(1e15, Math.max(0, ...items.map(x => x.sec)));
   const steps = [900, 1800, 3600, 7200, 18000, 36000, 72000, 180000, 360000, 720000];
-  const step = steps.find(v => max / v <= 4) || 1800000;
+  let step = steps.find(v => max / v <= 4) || 1800000;
+  while (max / step > 40) step *= 10;  // only such lengths get here: at most 40 lines on the scale
   const top = Math.max(2, Math.ceil(max / step)) * step;
   const label = v => !v ? "0" : v < 3600 ? `${v / 60}m` : `${v / 3600}h`;
   const lines = [];
@@ -1061,7 +1115,7 @@ function chart(items, {small = false, focusable = false} = {}) {
     h("div", {class: "plot"}, lines, h("div", {class: "cols"}, items.map(x => {
       const tip = `${x.name}: ${dur(x.sec)}`;
       return h("div", {class: "col", "data-tip": tip, tabindex: focusable ? 0 : null, "aria-label": focusable ? tip : null},
-        h("div", {class: "bar", style: `height:${x.sec / top * 100}%`}));
+        h("div", {class: "bar", style: `height:${Math.min(x.sec, top) / top * 100}%`}));
     }))),
     h("div", {class: "xaxis", "aria-hidden": "true"}, items.map(x => h("span", {}, x.label))));
 }
@@ -1144,11 +1198,11 @@ function periods(range, list, first) {
       label: (back - i) % every ? "" : day.slice(5, 7) === "01" ? day.slice(0, 4) : fmt(day, {month: "short"})};
   })};
 }
-function hourly(list) {  // spreads each session over the clock hours it covered
+function hourly(list) {  // spreads each session over the clock hours it covered: its first 1000 hours (six weeks)
   const out = Array(24).fill(0);
   for (const x of list) {
     let at = x.start, left = x.seconds;
-    while (left > 0) {
+    for (let guard = 0; left > 0 && guard < 1000; guard++) {
       const d = new Date(at);
       const part = Math.min(left, 3600 - d.getMinutes() * 60 - d.getSeconds() - d.getMilliseconds() / 1000);
       out[d.getHours()] += part; left -= part; at += part * 1000;
@@ -1575,10 +1629,11 @@ document.addEventListener("keydown", e => {
 window.addEventListener("beforeunload", e => { if (dirty || saving) e.preventDefault(); });
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden || saving || dirty || !S || document.querySelector("dialog")) return;
-  const rev = S.rev, before = S;
+  const rev = S.rev, before = S, count = saves;
   try {
     const d = await (await fetch("/api/data", {cache: "no-store"})).json();
-    if (d.rev !== rev && S === before && !dirty && !saving) { S = normalize(d); render(); }
+    // (a save that went through meanwhile makes this answer older than what the page has)
+    if (d.rev !== rev && S === before && saves === count && !dirty && !saving) { S = normalize(d); render(); }
   } catch (e) { banner("The script is not running. Start it again to keep saving."); }
 });
 load().then(render).catch(e => banner(`Could not read your data: ${e.message}. Nothing has been overwritten.`));
@@ -1591,7 +1646,8 @@ load().then(render).catch(e => banner(`Could not read your data: ${e.message}. N
 def page_for(store):
     """The page, already in the saved colour theme so it never flashes the other one."""
     try:
-        theme = store.load().get("theme")
+        with store.lock:
+            theme = store.load().get("theme")
     except (OSError, ValueError):
         theme = None
     if theme in ("light", "dark"):
@@ -1637,7 +1693,9 @@ def make_handler(store):
                                             "data": str(store.path)})
             if self.path == "/api/data":
                 try:
-                    return self.send_json(200, store.load())
+                    with store.lock:  # (not while a save replaces the file: Windows would refuse the save)
+                        data = store.load()
+                    return self.send_json(200, finite(data))
                 except (OSError, ValueError) as error:
                     return self.send_json(500, {"error": "%s (%s)" % (error, store.path)})
             self.send_json(404, {"error": "not found"})
@@ -1651,7 +1709,7 @@ def make_handler(store):
                 length = int(self.headers.get("Content-Length", ""))
                 if not 0 < length <= MAX_BODY:
                     raise ValueError("the data is empty or too large")
-                data = json.loads(self.rfile.read(length).decode("utf-8"))
+                data = read_json(self.rfile.read(length).decode("utf-8"))
                 self.send_json(200, {"rev": store.save(data)})
             except Conflict:
                 self.send_json(409, {"error": "changed elsewhere"})
@@ -1686,9 +1744,16 @@ def stop_with(message):
     sys.exit(1)
 
 
+def port_number(text):
+    port = int(text)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("a port is a number from 1 to 65535")
+    return port
+
+
 def main():
     parser = argparse.ArgumentParser(description="Offline study chronometer.")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=port_number, default=8765)
     parser.add_argument("--data", type=Path, default=Path(__file__).resolve().with_name("study_data.json"),
                         help="where to keep your data")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
@@ -1696,7 +1761,7 @@ def main():
     store = Store(args.data.resolve())
 
     server = None
-    for port in range(args.port, args.port + 10):
+    for port in range(args.port, min(args.port + 10, 65536)):
         try:
             server = Server(("127.0.0.1", port), make_handler(store))
             break
