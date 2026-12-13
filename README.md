@@ -10,10 +10,11 @@ There are two different looks avaliable, the **Minimal** tracker, the **Vista** 
 
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-2a583c)
 ![C](https://img.shields.io/badge/C-00599C?logo=c&logoColor=white)
+|[Go](https://img.shields.io/badge/Go-00ADD8?logo=Go&logoColor=white&style=for-the-badge)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-0f243a)
 ![License: MIT](https://img.shields.io/badge/license-MIT-b32228)
 
-[Quick start](#quick-start) | [Features](#features) | [Three looks](#three-looks) | [How the Planner thinks](#how-the-planner-thinks) | [Your data](#your-data) | [Help](#help)
+[Quick start](#quick-start) | [Features](#features) | [Three looks](#three-looks) | [One program](#all-three-looks-in-one-program) | [How the Planner thinks](#how-the-planner-thinks) | [Your data](#your-data) | [Help](#help)
 
 <br>
 
@@ -42,6 +43,10 @@ You need [Python](https://www.python.org/downloads/) 3.8 or newer.
 3. Your browser opens at `http://127.0.0.1:8765`.
 
 Keep the terminal window open while you study. Press `Ctrl+C` in it to stop.
+
+Prefer the glossy glass-and-chrome look? Run `study_tracker_vista.py` the same way. Want it inside the terminal, with no browser at all? Run `study_tracker_console.py`. See [Three looks](#three-looks).
+
+No Python? [One program](#all-three-looks-in-one-program) has all three looks and needs nothing else.
 
 ### First five minutes
 
@@ -185,6 +190,45 @@ The automatic tests build it on Linux, macOS and Windows and keep the programs a
 | Memory | ~40 MB | ~2.3 MB |
 | A new second shows up | within ~100 ms | within ~3 ms |
 | CPU while the clock runs | ~0.8 % | ~0 % |
+
+### All three looks in one program
+
+The `go` folder holds Study Log as one program, written in Go, with all three looks inside: Minimal and Vista in your browser, Console in the terminal window. It needs no Python, keeps the same data file and backups as the scripts, and works the same way: the tests compare it with the Python editions screen by screen and request by request.
+
+Build it once with [Go](https://go.dev/dl/) 1.21 or newer. In the project folder, run:
+
+```text
+go build -C go -o ..
+```
+
+This makes `study_log.exe` on Windows and `study_log` on macOS and Linux, next to the Python scripts, so it uses the same `study_data.json`. To build for another system, set `GOOS` first, for example `GOOS=windows go build -C go -o ..` on macOS or Linux, or `$env:GOOS="darwin"; go build -C go -o ..` in PowerShell. The automatic tests also build it for Windows, macOS and Linux and keep the programs as downloads.
+
+Double-click it or start it from a terminal. Without options it asks which look you want:
+
+```text
+Study Log: which look?
+
+  1  Minimal   a page in your browser
+  2  Vista     a page in your browser, in glass and chrome
+  3  Console   right here in this window
+
+Type 1, 2 or 3 and press Enter (Enter alone: 3):
+```
+
+To skip the question, start it with `--look minimal`, `--look vista` or `--look console`. Each look takes its usual options. See [Options](#options).
+
+- **Both web looks at once.** While a web look runs, the other one is at `http://127.0.0.1:8765/vista` (or `/minimal`). Both pages share one program, so neither can undo the other's changes. Start the program again with the other look and it opens that page instead of a second copy.
+- **The same rules.** Only one program at a time on a data file: the Console look refuses to start while a web look (from this program or a script) serves the same file.
+- **Quick.** The Console look starts in about 15 ms and never skips a second, close to the C edition. The program is about 10 MB, because it carries everything it needs.
+- **Windows.** The Windows program is built and checked automatically, but it has not been run on a real Windows machine yet. If something looks wrong, please open an issue. The program is not signed, so the first time Windows may say it does not know the publisher: choose **More info**, then **Run anyway**.
+
+| | Python | C | Go program |
+| --- | --- | --- | --- |
+| Looks | one per script | Console | all three |
+| First Console screen after start | ~140 ms | ~5 ms | ~13 ms |
+| Memory (Console) | ~42 MB | ~2.4 MB | ~14 MB |
+| CPU while the clock runs | ~0.6 % | ~0 % | ~0.2 % |
+
 
 ### What is in the Console edition
 
@@ -408,10 +452,11 @@ flowchart LR
     T --> K
     C["Your terminal<br>study_tracker_console.c<br>C standard library"] <--> D
     C --> K
+    G["study_log (go/)<br>your browser or your terminal<br>Go standard library"] <--> D
+    G --> K
 ```
 
-
-There is no `requirements.txt` because there is nothing to install. The web page is plain HTML, CSS, JavaScript and SVG, with no frameworks. The Console edition is in Python, and also in plain C99 with no libraries.
+There is no `requirements.txt` because there is nothing to install. The web page is plain HTML, CSS, JavaScript and SVG, with no frameworks. The Console edition is in Python, and also in plain C99 with no libraries. The one program is Go with its standard library only.
 
 ```text
 study-log/
@@ -419,7 +464,8 @@ study-log/
 ├── study_tracker_vista.py    the whole app, Vista edition
 ├── study_tracker_console.py  the whole app, Console edition
 ├── study_tracker_console.c   the same Console edition in C
-├── tests/                    tests for all three editions
+├── go/                       all three looks in one program, in Go
+├── tests/                    tests for every edition
 ├── docs/                     logo and screenshots
 └── .github/workflows/        runs the tests on every push
 ```
@@ -429,3 +475,5 @@ The two web scripts have the same server code, and a test keeps it that way. Onl
 The Console script has no server and no page. It builds each screen as a grid of coloured characters and sends the terminal only the rows that changed, using standard ANSI escape codes, with no curses and no libraries. It reads and writes the same data file and plans with the same rules.
 
 The C file does the same in one source: a JSON reader and writer that keeps unknown keys and numbers exactly as they were, atomic saves with daily backups, a character grid sent to the terminal as a difference from the last frame, and a loop that sleeps until the next moment the screen changes (the next second of the chronometer, the next minute of the clock, or a key). It uses the POSIX terminal on Linux and macOS and the console API on Windows.
+
+The Go program is the same again, in one executable. Its server answers exactly like the Python one and serves the very same pages (`go/pages/`, built into the program), and its Console look is the C edition's design in Go: the same screens, the same loop that sleeps until the next change, and the same test hook. A small menu at the start chooses the look.
